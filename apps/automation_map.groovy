@@ -79,7 +79,7 @@ import java.security.MessageDigest
 // otherwise show up as an app referencing every device on the hub, and the
 // release would do the same from the dev copy's point of view.
 @Field static final String APP_FAMILY = 'Automation Map'
-@Field static final String APP_VERSION = '2.4.55'
+@Field static final String APP_VERSION = '2.4.56'
 // Production-build profile (backlog item 16 / production_build_methodology.md
 // phase 2). BUILD_CHANNEL is substituted to 'production' by the generated
 // production candidate; every intentional Dev/production behaviour
@@ -173,7 +173,9 @@ boolean isDevBuild() {
 // apps the decode could not see, and the graph carries hubVariableReconciliation.
 // Bumped 26->27 (2.4.39, HAI #157): a Periodic Schedule trigger publishes the hub's own cron, nextRunTime and
 // cronZone, read from the statusJson scheduledJobs the apps phase already fetches.
-@Field static final String GRAPH_SCHEMA = '30'
+// Bumped 30->31 (2.4.56): a production map beside Dev HAI alone draws Dev HAI's rules from its feed, where it
+// drew them as bare apps, so such a hub's saved map is out of date until it is scanned again.
+@Field static final String GRAPH_SCHEMA = '31'
 
 // Gates the watermark's Dec 20-25 swap to the Christmas tree image
 // (see hubWatermark below) - the only thing showSanta() controls now.
@@ -230,21 +232,35 @@ boolean showSanta() {
 // fallback then read production's feed as if it were Dev's: a plausible wrong map,
 // not an error (found by HAI on the hub, 22 Nov 2026). With Dev HAI installed, a Dev
 // build reads only Dev's file and reports FAILED until it exists.
+// 2.4.56: a production build beside Dev HAI alone reads Dev HAI's file. With production HAI removed from a hub
+// that keeps its rules on Dev HAI, the plain file is gone, so the production map reported "HAI rules are missing:
+// status code: 404" and drew every HAI rule as a bare app (Gordon, 3 Dec 2026). Production HAI installed (with or
+// without Dev HAI beside it) still means the plain file only, so a hub running production HAI, which is every user
+// installing from HPM, reads exactly what it read before.
 List<String> haiFeedNames(String plain) {
-    if (!isDevBuild()) return [plain]
     String dev = plain.replace('.json', '-dev.json')
-    return haiDevParentInstalled() ? [dev] : [dev, plain]
+    Map<String, Boolean> installed = haiInstalledChannels()
+    if (isDevBuild()) return installed.dev ? [dev] : [dev, plain]
+    return (installed.dev && !installed.plain) ? [dev] : [plain]
 }
 
-// Whether HAI's Dev build is installed: its app type is 'HAI Engine (DEV)'. Same
-// app list haiParentInstalled reads, on the same paths.
-boolean haiDevParentInstalled() {
-    Map appInfo = appInfoData()
-    return appInfo.any { Object id, Object raw ->
-        if (!(raw instanceof Map)) return false
+// Which HAI builds are installed, from one pass over the app list haiParentInstalled reads: dev for an app type
+// 'HAI Engine (DEV)', plain for any other HAI type (production 'HAI Engine', or a preview), the builds that write
+// the plain file names. Hub cost: the app list is the published scan already held in memory; no hub read.
+Map<String, Boolean> haiInstalledChannels() {
+    boolean dev = false
+    boolean plain = false
+    appInfoData().each { Object id, Object raw ->
+        if (!(raw instanceof Map)) return
         String type = "${(raw as Map).type ?: ''}".toLowerCase()
-        return HAI_PARENT_TYPE_PREFIXES.any { type.startsWith(it.toLowerCase() + ' (dev') }
+        HAI_PARENT_TYPE_PREFIXES.each { String prefix ->
+            String p = prefix.toLowerCase()
+            if (!type.startsWith(p)) return
+            if (type.startsWith(p + ' (dev')) dev = true
+            else plain = true
+        }
     }
+    return [dev: dev, plain: plain]
 }
 // Matched as a prefix, not a fixed name: the engine names its type per channel,
 // 'HAI Runtime' and 'HAI Runtime (Dev)', and a channel rename must not silently
@@ -1992,7 +2008,18 @@ String haiCoverageSummary(Map graph) {
                " capabilities are surfaced.</span>"
     }
     if (status != 'FAILED') return ''
-    return "<br><span style='color:#c0392b'>HAI rules are missing from this map: ${feed.error}.</span>"
+    return "<br><span style='color:#c0392b'>HAI rules are missing from this map: ${haiFeedErrorWords(feed.error)}.</span>"
+}
+
+// 2.4.56: the hub's own wording for a missing feed file, "status code: 404, reason phrase: Not Found", in plain
+// words. HAI writes the file within seconds of starting, or at its next check (up to about 15 minutes) when the
+// hub is busy then, so a scan in that window finds no file. Every other reason is shown as fetchHaiFeed gave it.
+String haiFeedErrorWords(Object error) {
+    String text = "${error ?: ''}"
+    if (text ==~ /(?s).*status code: 404\b.*/) {
+        return 'HAI has not published its rule file yet. It does so within a few minutes of starting; scan again shortly'
+    }
+    return text
 }
 
 // ===================================================================================================================
