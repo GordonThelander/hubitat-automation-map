@@ -16,11 +16,11 @@
  * the License.
  *
  * GENERATED FILE - do not edit directly. Produced by the production-profile
- * builder from the annotated Dev source at commit 8a2060008cd48708e5c3878f41dfa505b9cb8e21; developer
+ * builder from the annotated Dev source at commit f9ac20b1ad78b81d809ec984cc166072deb09ed1; developer
  * comments and Dev-only build markers are not present in this file.
  *
  * Canonical annotated source:
- * https://github.com/GordonThelander/hubitat-automation-map/blob/8a2060008cd48708e5c3878f41dfa505b9cb8e21/apps/automation_map.groovy
+ * https://github.com/GordonThelander/hubitat-automation-map/blob/f9ac20b1ad78b81d809ec984cc166072deb09ed1/apps/automation_map.groovy
  */
 import groovy.transform.Field
 import groovy.json.JsonOutput
@@ -36,7 +36,7 @@ import java.security.MessageDigest
 
 
 @Field static final String APP_FAMILY = 'Automation Map'
-@Field static final String APP_VERSION = '2.4.52'
+@Field static final String APP_VERSION = '2.4.56'
 
 
 
@@ -130,7 +130,9 @@ boolean isDevBuild() {
 
 
 
-@Field static final String GRAPH_SCHEMA = '30'
+
+
+@Field static final String GRAPH_SCHEMA = '31'
 
 
 
@@ -176,6 +178,47 @@ boolean showSanta() {
 
 
 @Field static final String HAI_STATE_FILE = 'hai-am-state.json'
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+List<String> haiFeedNames(String plain) {
+    String dev = plain.replace('.json', '-dev.json')
+    Map<String, Boolean> installed = haiInstalledChannels()
+    if (isDevBuild()) return installed.dev ? [dev] : [dev, plain]
+    return (installed.dev && !installed.plain) ? [dev] : [plain]
+}
+
+
+
+
+Map<String, Boolean> haiInstalledChannels() {
+    boolean dev = false
+    boolean plain = false
+    appInfoData().each { Object id, Object raw ->
+        if (!(raw instanceof Map)) return
+        String type = "${(raw as Map).type ?: ''}".toLowerCase()
+        HAI_PARENT_TYPE_PREFIXES.each { String prefix ->
+            String p = prefix.toLowerCase()
+            if (!type.startsWith(p)) return
+            if (type.startsWith(p + ' (dev')) dev = true
+            else plain = true
+        }
+    }
+    return [dev: dev, plain: plain]
+}
 
 
 
@@ -1922,7 +1965,18 @@ String haiCoverageSummary(Map graph) {
                " capabilities are surfaced.</span>"
     }
     if (status != 'FAILED') return ''
-    return "<br><span style='color:#c0392b'>HAI rules are missing from this map: ${feed.error}.</span>"
+    return "<br><span style='color:#c0392b'>HAI rules are missing from this map: ${haiFeedErrorWords(feed.error)}.</span>"
+}
+
+
+
+
+String haiFeedErrorWords(Object error) {
+    String text = "${error ?: ''}"
+    if (text ==~ /(?s).*status code: 404\b.*/) {
+        return 'HAI has not published its rule file yet. It does so within a few minutes of starting; scan again shortly'
+    }
+    return text
 }
 
 
@@ -14106,7 +14160,9 @@ Map haiCapabilitySource(String declaredHash) {
         if (known) return [caps: known, hash: declared, verified: true]
         
         
-        Map fetched = httpFetch("${LOOPBACK_BASE}/local/${HAI_CAPABILITIES_FILE}",
+        
+        for (String capsName : haiFeedNames(HAI_CAPABILITIES_FILE)) {
+        Map fetched = httpFetch("${LOOPBACK_BASE}/local/${capsName}",
                                 HAI_FEED_TIMEOUT_SEC, [contentType: 'text/plain'])
         String body = fetched.ok ? "${fetched.data ?: ''}" : ''
         if (body) {
@@ -14128,6 +14184,7 @@ Map haiCapabilitySource(String declaredHash) {
                 if (caps) return [caps: caps, hash: actual, verified: (declared as boolean)]
             }
         }
+        }
     }
     return null
 }
@@ -14137,7 +14194,8 @@ Map haiCapabilitySource(String declaredHash) {
 
 
 Map fetchHaiFeed() {
-    String url = "${LOOPBACK_BASE}/local/${HAI_STATE_FILE}"
+    List<String> urls = haiFeedNames(HAI_STATE_FILE).collect { String n -> "${LOOPBACK_BASE}/local/${n}".toString() }
+    String url = urls[0]
     if (!haiParentInstalled()) {
         
         
@@ -14146,9 +14204,10 @@ Map fetchHaiFeed() {
         
         
         
-        Map probe = httpFetch(url, HAI_FEED_TIMEOUT_SEC, [contentType: 'application/json'])
-        boolean orphanFile = probe.ok && (probe.data instanceof Map) &&
-            "${((probe.data as Map).contract ?: '')}" == HAI_FEED_CONTRACT
+        boolean orphanFile = urls.any { String u ->
+            Map probe = httpFetch(u, HAI_FEED_TIMEOUT_SEC, [contentType: 'application/json'])
+            probe.ok && (probe.data instanceof Map) && "${((probe.data as Map).contract ?: '')}" == HAI_FEED_CONTRACT
+        }
         if (orphanFile) {
             
             
@@ -14163,6 +14222,9 @@ Map fetchHaiFeed() {
         return [state: 'OFF', nodes: [], edges: []]
     }
     Map fetched = httpFetch(url, HAI_FEED_TIMEOUT_SEC, [contentType: 'application/json'])
+    if ((!fetched.ok || !(fetched.data instanceof Map)) && urls.size() > 1) {
+        fetched = httpFetch(urls[1], HAI_FEED_TIMEOUT_SEC, [contentType: 'application/json'])
+    }
     if (!fetched.ok || !(fetched.data instanceof Map)) {
         return [state: 'FAILED', nodes: [], edges: [], fetched: now(),
                 error: "${fetched.timedOut ? 'the feed did not answer in time' : (fetched.error ?: 'the engine is installed but has not published its feed yet')}"]
@@ -15307,6 +15369,8 @@ Map buildGraph(Map appInfoIn = null) {
     
     
     mergeHaiFeed(haiFeedForGraph(), nodes, edges, flows, seen, labels, disabledDevices)
+    
+    haiOtherChannelFeeds(nodes).each { Map other -> mergeHaiFeed(other, nodes, edges, flows, seen, labels, disabledDevices) }
 
     
     
@@ -16713,7 +16777,8 @@ Map rescanMapping() {
 @Field static final String HAI_ASSESS_REQUEST_EVENT = 'haiAssessRequest'
 @Field static final String HAI_ASSESS_DONE_EVENT = 'haiAssessDone'
 
-@Field static final int HAI_ASSESS_SUBSCRIPTION = 1
+
+@Field static final int HAI_ASSESS_SUBSCRIPTION = 2
 
 @Field static final double HAI_ASSESS_FULL_SCAN_SHARE = 0.4
 
@@ -16724,15 +16789,114 @@ Map rescanMapping() {
 
 
 
+
+
 void ensureHaiAssessSubscription(boolean force = false) {
     try {
         if (!force && atomicState.haiAssessSubscribed == HAI_ASSESS_SUBSCRIPTION) return
         unsubscribe()
         subscribe(location, HAI_ASSESS_REQUEST_EVENT, 'haiAssessRequestHandler')
+        subscribe(location, HAI_FEED_CHANGED_EVENT, 'haiFeedChangedHandler')
         atomicState.haiAssessSubscribed = HAI_ASSESS_SUBSCRIPTION
+        runIn(HAI_FEED_REFRESH_DELAY_SEC, 'haiFeedRefresh', [overwrite: true])
     } catch (Exception ex) {
         log.warn "${app.label}: could not subscribe to HAI's assess requests (${ex.message})"
     }
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+@Field static final String HAI_FEED_CHANGED_EVENT = 'haiFeedChanged'
+
+@Field static final int HAI_FEED_REFRESH_DELAY_SEC = 15
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+List<Map> haiOtherChannelFeeds(Map<String, Map> nodes) {
+    List<String> own = haiFeedNames(HAI_STATE_FILE)
+    List<String> others = [HAI_STATE_FILE, HAI_STATE_FILE.replace('.json', '-dev.json')].findAll { !own.contains(it) }
+    List<Map> out = []
+    others.each { String name ->
+        Map fetched = httpFetch("${LOOPBACK_BASE}/local/${name}".toString(), HAI_FEED_TIMEOUT_SEC, [contentType: 'application/json'])
+        if (!fetched.ok || !(fetched.data instanceof Map)) return
+        Map feed = fetched.data as Map
+        if ("${feed.contract ?: ''}".trim() != HAI_FEED_CONTRACT || feed.error) return
+        Set<String> rules = new LinkedHashSet<String>()
+        List keptNodes = ((feed.nodes ?: []) as List).findAll { Object raw ->
+            if (!(raw instanceof Map)) return false
+            Map n = raw as Map
+            String id = "${n.id ?: ''}".trim()
+            if ("${n.group ?: ''}" == 'app') {
+                if (!nodes[id]) return false
+                rules << id
+                return true
+            }
+            return nodes[id] != null
+        }
+        if (!rules) return
+        List keptEdges = ((feed.edges ?: []) as List).findAll { Object raw ->
+            raw instanceof Map && rules.contains("${(raw as Map).from ?: ''}".trim())
+        }
+        Map keptFlows = ((feed.flows ?: [:]) as Map).findAll { Object k, Object v -> rules.contains("${k}".trim()) }
+        out << [state: 'OK', nodes: keptNodes, edges: keptEdges, flows: keptFlows]
+    }
+    return out
+}
+
+void haiFeedChangedHandler(evt) {
+    Object parsed = null
+    try { parsed = new groovy.json.JsonSlurper().parseText("${evt?.value ?: ''}") } catch (Exception ex) { return }
+    if (!(parsed instanceof Map)) return
+    String file = "${(parsed as Map).file ?: ''}"
+    
+    if (!(file in [HAI_STATE_FILE, HAI_STATE_FILE.replace('.json', '-dev.json')])) return
+    runIn(HAI_FEED_REFRESH_DELAY_SEC, 'haiFeedRefresh', [overwrite: true])
+}
+
+void haiFeedRefresh() {
+    if (scanEffectivelyActive()) return
+    Map appInfo = appInfoData()
+    if (!appInfo || !graphData()) return
+    Map fresh = new LinkedHashMap(fetchHaiFeed())
+    state.haiFeed = haiFeedSummary(fresh)
+    
+    
+    if ("${fresh.state}" != 'OK') {
+        log.warn "${app.label}: HAI's rules changed but its feed could not be read, so the map was not redrawn: ${fresh.error}"
+        return
+    }
+    fresh.remove('capabilities')
+    HAI_FEED_RULES.put("${app.id}".toString(), fresh)
+    rebuildStoredGraphFrom(appInfo)
+    if (diagOn()) log.info "${app.label}: HAI's rules redrawn from its feed (${((fresh.nodes ?: []) as List).size()} node(s), ${((fresh.edges ?: []) as List).size()} edge(s))"
 }
 
 
