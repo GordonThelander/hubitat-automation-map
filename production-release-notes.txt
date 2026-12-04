@@ -1,3 +1,13 @@
+v2.4.56: Automation Map shows how your installed Hubitat apps, rules and devices connect in an interactive graph you can explore, search and export.
+
+Changes since v2.4.52:
+
+* Automation Intelligence rules are drawn with their triggers, conditions and actions whichever Automation Intelligence install owns them, including a test (Dev) install on the same hub. Until now a rule from a Dev install showed every device as a dotted placeholder, and the settings page reported "HAI rules are missing from this map: status code: 404" on a hub running only a Dev install.
+* With an Automation Intelligence build that announces its changes, its rules are redrawn on the map within seconds of being put on the hub or changed, instead of at the next scan.
+* When Automation Intelligence has not yet published its rules (in the first few minutes after it starts), the settings page says so in plain words instead of showing the hub's 404 message.
+
+After upgrading: the settings page asks you to run a scan.
+
 v2.4.52: Automation Map shows how your installed Hubitat apps, rules and devices connect in an interactive graph you can explore, search and export.
 
 Changes since v2.4.51:
