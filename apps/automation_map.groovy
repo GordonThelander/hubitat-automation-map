@@ -79,7 +79,7 @@ import java.security.MessageDigest
 // otherwise show up as an app referencing every device on the hub, and the
 // release would do the same from the dev copy's point of view.
 @Field static final String APP_FAMILY = 'Automation Map'
-@Field static final String APP_VERSION = '2.4.57'
+@Field static final String APP_VERSION = '2.4.58'
 // Production-build profile (backlog item 16 / production_build_methodology.md
 // phase 2). BUILD_CHANNEL is substituted to 'production' by the generated
 // production candidate; every intentional Dev/production behaviour
@@ -14341,6 +14341,22 @@ Map haiFeedForGraph() {
 // already speaks this graph's node ids and edge kinds, so nothing is decoded
 // here. A node the hub scan found itself always wins: the scan reads the hub
 // directly, the feed is another app's account of it.
+// A HAI rule's text with the state word HAI's feed gives now, in place of the one the last scan saw (2.4.58).
+// The scan's word can sit before a subtitle ("Rule (Stopped) (listens to 2 events)"), so every copy is removed
+// and the current word, if any, goes on the end.
+String haiTextWithState(String text, String word) {
+    String base = "${text ?: ''}".replaceAll(/\s*\((Stopped|Paused)\)/, '').trim()
+    return word ? "${base} (${word})".toString() : base
+}
+
+// Puts the feed's state word on every name field nodeEntry built: label, draw, title and name.
+void haiApplyStateWord(Map node, String status, boolean disabled) {
+    String word = status == 'stopped' ? 'Stopped' : status == 'paused' ? 'Paused' : (disabled ? 'Stopped' : null)
+    ['label', 'draw', 'title', 'name'].each { String f ->
+        if (node[f] != null) node[f] = haiTextWithState("${node[f]}", f == 'name' ? null : word)
+    }
+}
+
 void mergeHaiFeed(Map feed, Map<String, Map> nodes, List<Map> edges, Map flows, Set<String> seen,
                   Map labels, Set disabledDevices) {
     if ("${feed?.state}" != 'OK') return
@@ -14359,7 +14375,7 @@ void mergeHaiFeed(Map feed, Map<String, Map> nodes, List<Map> edges, Map flows, 
             if (group == 'app') {
                 nodes[id].engine = 'HAI'
                 if (n.url) nodes[id].engineUrl = "${n.url}"
-                // Flags only, never the label. This engine's rules are
+                // Flags, and since 2.4.58 the state word. This engine's rules are
                 // ordinary child apps, so the scan always finds them and
                 // reaches here, and the scan derives paused from an appState
                 // entry named "paused" that these apps do not have. Without
@@ -14369,6 +14385,14 @@ void mergeHaiFeed(Map feed, Map<String, Map> nodes, List<Map> edges, Map flows, 
                 if (n.disabled == true) { nodes[id].disabled = true; nodes[id].inactive = true }
                 if (feedStatus == 'paused') { nodes[id].paused = true; nodes[id].inactive = true }
                 if (feedStatus == 'stopped') nodes[id].inactive = true
+                // 2.4.58: the state word in the name follows the feed too. HAI writes '(Stopped)' or '(Paused)' into
+                // the rule app's own name, and the scan keeps the name as it was then, so a rule started since the
+                // last scan still read '(Stopped)' after every live redraw until the next scan (Gordon, 5 Dec 2026).
+                haiApplyStateWord(nodes[id], feedStatus, n.disabled == true)
+                // A rule running now is not paused, whatever the last scan saw; the hub's own Disable switch still wins.
+                if (feedStatus == 'active' && n.disabled != true && nodes[id].disabled != true) {
+                    nodes[id].paused = false; nodes[id].inactive = false
+                }
             }
             return
         }
