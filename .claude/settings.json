@@ -30,6 +30,15 @@
             "command": "python \"$CLAUDE_PROJECT_DIR/tools/local_code_guard.py\""
           }
         ]
+      },
+      {
+        "matcher": "mcp__hubitat-rules__hub_manage_code",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python \"$CLAUDE_PROJECT_DIR/tools/hub_write_guard.py\""
+          }
+        ]
       }
     ],
     "PostToolUse": [
