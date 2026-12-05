@@ -79,7 +79,7 @@ import java.security.MessageDigest
 // otherwise show up as an app referencing every device on the hub, and the
 // release would do the same from the dev copy's point of view.
 @Field static final String APP_FAMILY = 'Automation Map'
-@Field static final String APP_VERSION = '2.4.56'
+@Field static final String APP_VERSION = '2.4.57'
 // Production-build profile (backlog item 16 / production_build_methodology.md
 // phase 2). BUILD_CHANNEL is substituted to 'production' by the generated
 // production candidate; every intentional Dev/production behaviour
@@ -16921,8 +16921,18 @@ void haiFeedChangedHandler(evt) {
     String file = "${(parsed as Map).file ?: ''}"
     // Either channel's file: each map draws every HAI rule on the hub (haiOtherChannelFeeds).
     if (!(file in [HAI_STATE_FILE, HAI_STATE_FILE.replace('.json', '-dev.json')])) return
+    // A notice for a file whose content this map has already seen redraws nothing (2.4.57, hub-cost review N3): each
+    // redraw reads both channels' feeds and rebuilds the whole graph. Kept in memory: after a code reload the first
+    // notice redraws once, which is the safe side.
+    String hash = "${(parsed as Map).contentHash ?: ''}"
+    String key = "${app.id}:${file}".toString()
+    if (hash && HAI_FEED_SEEN_HASH.get(key) == hash) return
+    if (hash) HAI_FEED_SEEN_HASH.put(key, hash)
     runIn(HAI_FEED_REFRESH_DELAY_SEC, 'haiFeedRefresh', [overwrite: true])
 }
+
+// The last contentHash seen per map and feed file, from HAI's haiFeedChanged notices (see haiFeedChangedHandler).
+@Field static final ConcurrentHashMap<String, String> HAI_FEED_SEEN_HASH = new ConcurrentHashMap<>()
 
 void haiFeedRefresh() {
     if (scanEffectivelyActive()) return
