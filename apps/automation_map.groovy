@@ -16,11 +16,11 @@
  * the License.
  *
  * GENERATED FILE - do not edit directly. Produced by the production-profile
- * builder from the annotated Dev source at commit f9ac20b1ad78b81d809ec984cc166072deb09ed1; developer
+ * builder from the annotated Dev source at commit 551c2e1ae15273e6e0ac8f42a94590101ea5796b; developer
  * comments and Dev-only build markers are not present in this file.
  *
  * Canonical annotated source:
- * https://github.com/GordonThelander/hubitat-automation-map/blob/f9ac20b1ad78b81d809ec984cc166072deb09ed1/apps/automation_map.groovy
+ * https://github.com/GordonThelander/hubitat-automation-map/blob/551c2e1ae15273e6e0ac8f42a94590101ea5796b/apps/automation_map.groovy
  */
 import groovy.transform.Field
 import groovy.json.JsonOutput
@@ -36,7 +36,7 @@ import java.security.MessageDigest
 
 
 @Field static final String APP_FAMILY = 'Automation Map'
-@Field static final String APP_VERSION = '2.4.56'
+@Field static final String APP_VERSION = '2.4.58'
 
 
 
@@ -14298,6 +14298,22 @@ Map haiFeedForGraph() {
 
 
 
+
+
+
+String haiTextWithState(String text, String word) {
+    String base = "${text ?: ''}".replaceAll(/\s*\((Stopped|Paused)\)/, '').trim()
+    return word ? "${base} (${word})".toString() : base
+}
+
+
+void haiApplyStateWord(Map node, String status, boolean disabled) {
+    String word = status == 'stopped' ? 'Stopped' : status == 'paused' ? 'Paused' : (disabled ? 'Stopped' : null)
+    ['label', 'draw', 'title', 'name'].each { String f ->
+        if (node[f] != null) node[f] = haiTextWithState("${node[f]}", f == 'name' ? null : word)
+    }
+}
+
 void mergeHaiFeed(Map feed, Map<String, Map> nodes, List<Map> edges, Map flows, Set<String> seen,
                   Map labels, Set disabledDevices) {
     if ("${feed?.state}" != 'OK') return
@@ -14326,6 +14342,14 @@ void mergeHaiFeed(Map feed, Map<String, Map> nodes, List<Map> edges, Map flows, 
                 if (n.disabled == true) { nodes[id].disabled = true; nodes[id].inactive = true }
                 if (feedStatus == 'paused') { nodes[id].paused = true; nodes[id].inactive = true }
                 if (feedStatus == 'stopped') nodes[id].inactive = true
+                
+                
+                
+                haiApplyStateWord(nodes[id], feedStatus, n.disabled == true)
+                
+                if (feedStatus == 'active' && n.disabled != true && nodes[id].disabled != true) {
+                    nodes[id].paused = false; nodes[id].inactive = false
+                }
             }
             return
         }
@@ -16878,8 +16902,18 @@ void haiFeedChangedHandler(evt) {
     String file = "${(parsed as Map).file ?: ''}"
     
     if (!(file in [HAI_STATE_FILE, HAI_STATE_FILE.replace('.json', '-dev.json')])) return
+    
+    
+    
+    String hash = "${(parsed as Map).contentHash ?: ''}"
+    String key = "${app.id}:${file}".toString()
+    if (hash && HAI_FEED_SEEN_HASH.get(key) == hash) return
+    if (hash) HAI_FEED_SEEN_HASH.put(key, hash)
     runIn(HAI_FEED_REFRESH_DELAY_SEC, 'haiFeedRefresh', [overwrite: true])
 }
+
+
+@Field static final ConcurrentHashMap<String, String> HAI_FEED_SEEN_HASH = new ConcurrentHashMap<>()
 
 void haiFeedRefresh() {
     if (scanEffectivelyActive()) return
