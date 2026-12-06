@@ -79,7 +79,7 @@ import java.security.MessageDigest
 // otherwise show up as an app referencing every device on the hub, and the
 // release would do the same from the dev copy's point of view.
 @Field static final String APP_FAMILY = 'Automation Map'
-@Field static final String APP_VERSION = '2.4.59'
+@Field static final String APP_VERSION = '2.4.60'
 // Production-build profile (backlog item 16 / production_build_methodology.md
 // phase 2). BUILD_CHANNEL is substituted to 'production' by the generated
 // production candidate; every intentional Dev/production behaviour
@@ -1104,7 +1104,8 @@ void migrateGraphVersionIfNeeded() {
     // execution holding the old snapshot could write the map straight back. Only scheduled from here, at
     // most once a minute; migratePublishedScanJob() does the move in an execution of its own. Readers keep
     // using state.graph until then (see publishedScan()).
-    if (state.graph instanceof Map) {
+    // 2.4.60: device facts saved in state move to their file the same way (see migrateDeviceFactsJob()).
+    if (state.graph instanceof Map || (!scanEffectivelyActive() && deviceFactsNeedMigration())) {
         Long last = MIGRATION_SCHEDULED_AT.get(key)
         if (last == null || now() - last > 60000L) {
             MIGRATION_SCHEDULED_AT.put(key, now())
@@ -1119,9 +1120,10 @@ void migrateGraphVersionIfNeeded() {
 // the file already holds this commit, which is what a stale write-back of the old state looks like, the
 // file is not written again and only the copies in state are dropped.
 void migratePublishedScanJob() {
-    if (!(state.graph instanceof Map)) return
     // A running scan publishes its own map and drops these keys itself.
     if (scanEffectivelyActive()) return
+    migrateDeviceFactsJob()
+    if (!(state.graph instanceof Map)) return
     try {
         Long pointer = state.graphCommittedAtLocal != null ? (state.graphCommittedAtLocal as Long) : null
         if (pointer != null && publishedScanFileCommittedAt() == pointer) {
@@ -1235,16 +1237,177 @@ int appCountForDisplay() {
     return state.publishedAppCount as Integer
 }
 
-void commitPublishedScan(Map graph, Map appInfo, Long committedAt) {
+// Writes the map and app list to their file, then moves the pointer in state.
+// 2.4.60: returns false and writes nothing when onlyIfChanged is set and the map and app list equal the copy already
+// published (compared as values, in memory), so a HAI redraw that draws the same map does not rewrite about 1 MB of
+// flash. Hub cost: one comparison with the copy in memory when asked (no extra read); otherwise as before, one
+// serialisation and one File Manager write. After a code reload the copy in memory is the parsed file, whose number
+// and string types differ from a fresh build's, so the first redraw writes once.
+boolean commitPublishedScan(Map graph, Map appInfo, Long committedAt, boolean onlyIfChanged = false) {
+    String key = "${app.id}".toString()
+    Map held = PUBLISHED_SCAN.get(key)
+    if (onlyIfChanged && held && ((held.committedAt ?: 0) as Long) == ((state.graphCommittedAtLocal ?: 0) as Long) &&
+        held.graph == graph && held.appInfo == appInfo) return false
     String body = JsonOutput.toJson([committedAt: committedAt, schema: GRAPH_SCHEMA, graph: graph, appInfo: appInfo])
     uploadHubFile(publishedScanFileName(), body.getBytes('UTF-8'))
-    PUBLISHED_SCAN.put("${app.id}".toString(), [committedAt: committedAt, graph: graph, appInfo: appInfo])
-    PUBLISHED_SCAN_MISSING.remove("${app.id}".toString())
+    PUBLISHED_SCAN.put(key, [committedAt: committedAt, graph: graph, appInfo: appInfo])
+    PUBLISHED_SCAN_MISSING.remove(key)
     state.graphCommittedAtLocal = committedAt
     atomicState.graphCommittedAt = committedAt
     state.publishedAppCount = appInfo.size()
     if (state.containsKey('graph')) state.remove('graph')
     if (state.containsKey('appInfo')) state.remove('appInfo')
+    return true
+}
+
+// ===================================================================================================================
+// Device facts in File Manager (2.4.60)
+//
+// What the scan learns about the hub's devices and variables (labels, rooms, types, parents, capabilities, the
+// disabled list, the hub variable inventory and who uses each variable) was the bulk of this app's state once the
+// map moved to its file in 2.4.34: about 60 KB on a hub with 290 devices. Hubitat loads and saves an app's whole
+// state on every execution, so every status poll, HAI notice and page open paid for all of it, and the app showed
+// as the most expensive on the hub (Hub Inspector, 6 Dec 2026). The facts now live in one File Manager file,
+// automation-map-<app id>-devices.json, read on demand and cached in memory (DEVICE_FACTS); state keeps only the
+// pointer (deviceFactsCommittedAt, mirrored in atomicState) so a reader knows when the cache is out of date.
+//
+// While a scan runs, its pipeline still writes these keys to state, as it always has: its phases run in separate
+// executions and its integrity checks read them there. finishScan() moves them to the file before it publishes
+// the map, and readers go through devFact(), which follows the scan's copy only while a scan is running. Outside a
+// scan, a copy found in state is either an install from before 2.4.60 (moved once by migrateDeviceFactsJob()) or
+// a stale write-back from an execution that loaded state before the move (dropped by the same job; the file wins).
+//
+// Hub cost: per execution, nothing beyond the 30-byte pointer. The file is read at most once per commit per code
+// load, by the first reader that needs a fact (a graph build, a decode file, a rescan, the rooms or icons panel),
+// and written once per scan and once per room, icon or rescan change. It grows with the number of devices and hub
+// variables, not with executions.
+// ===================================================================================================================
+@Field static final List<String> DEVICE_FACT_KEYS = ['deviceLabels', 'deviceRooms', 'deviceTypes', 'deviceParents',
+                                                    'deviceCapabilities', 'deviceDisabled', 'deviceDisabledChecked',
+                                                    'hubVariableInventory', 'hubVariableUsers']
+// A cache of the file, keyed by app id: [committedAt, facts, readFor]. State holds the pointer, not the facts.
+@Field static final ConcurrentHashMap<String, Map> DEVICE_FACTS = new ConcurrentHashMap<>()
+// The pointer a missing or unreadable file was last tried at, so repeated readers do not ask the hub again.
+@Field static final ConcurrentHashMap<String, Long> DEVICE_FACTS_MISSING = new ConcurrentHashMap<>()
+
+String deviceFactsFileName() {
+    return "automation-map-${app.id}-devices.json".toString()
+}
+
+// [committedAt, facts] for the last committed device facts, or null when there is no file to read. Same rules as
+// publishedScan(): a copy at least as new as the pointer is used as it is; otherwise the file is read once.
+Map deviceFactsStored() {
+    String key = "${app.id}".toString()
+    Long pointer = (state.deviceFactsCommittedAt ?: 0) as Long
+    Map hit = DEVICE_FACTS.get(key)
+    if (hit && (((hit.committedAt ?: 0) as Long) >= pointer || hit.readFor == pointer)) return hit
+    if (DEVICE_FACTS_MISSING.get(key) == pointer) return hit
+    Map loaded = null
+    try {
+        byte[] bytes = downloadHubFile(deviceFactsFileName())
+        if (bytes) {
+            Object parsed = new groovy.json.JsonSlurper().parseText(new String(bytes, 'UTF-8'))
+            if (parsed instanceof Map && (parsed as Map).facts instanceof Map) {
+                loaded = [committedAt: (((parsed as Map).committedAt ?: 0) as Long), facts: (parsed as Map).facts as Map,
+                          readFor: pointer]
+            }
+        }
+    } catch (Exception e) {
+        if (diagOn()) log.info "${app.label}: no device facts file to read (${e.message})"
+    }
+    if (loaded) {
+        DEVICE_FACTS.put(key, loaded)
+        DEVICE_FACTS_MISSING.remove(key)
+        return loaded
+    }
+    DEVICE_FACTS_MISSING.put(key, pointer)
+    return hit
+}
+
+// One device fact by its old state key (DEVICE_FACT_KEYS). The scan's working copy while a scan runs; the file
+// otherwise; state as a last resort, for an install whose facts have not been moved yet or a file that cannot be
+// read. Callers treat the result as read-only: it may be the cached copy every later reader shares.
+Object devFact(String key) {
+    if (state.containsKey(key)) {
+        boolean moved = state.deviceFactsCommittedAt != null || DEVICE_FACTS.containsKey("${app.id}".toString())
+        if (!moved || scanEffectivelyActive()) return state[key]
+    }
+    Map stored = deviceFactsStored()
+    if (stored == null) return state[key]
+    return ((stored.facts ?: [:]) as Map)[key]
+}
+
+// The facts as state holds them now: the scan's working copy, or an install from before 2.4.60.
+Map deviceFactsFromState() {
+    Map out = [:]
+    DEVICE_FACT_KEYS.each { String k -> if (state.containsKey(k)) out[k] = state[k] }
+    return out
+}
+
+// Writes the facts to their file, keys not given keeping their stored values, then moves the pointer and drops
+// the copies in state. The file is written before the pointer moves, so no reader follows a pointer to a file that
+// is not there. Hub cost: one File Manager write of the facts (about 60 KB for 290 devices).
+void commitDeviceFacts(Map changes) {
+    String key = "${app.id}".toString()
+    Map stored = deviceFactsStored()
+    Map facts = new LinkedHashMap(((stored?.facts ?: [:]) as Map))
+    facts.putAll(changes ?: [:])
+    Long committedAt = now()
+    String body = JsonOutput.toJson([committedAt: committedAt, facts: facts])
+    uploadHubFile(deviceFactsFileName(), body.getBytes('UTF-8'))
+    DEVICE_FACTS.put(key, [committedAt: committedAt, facts: facts])
+    DEVICE_FACTS_MISSING.remove(key)
+    state.deviceFactsCommittedAt = committedAt
+    atomicState.deviceFactsCommittedAt = committedAt
+    DEVICE_FACT_KEYS.each { String k -> if (state.containsKey(k)) state.remove(k) }
+}
+
+// A change to some facts from outside the scan pipeline (a room move, a rescan's refreshed labels). While a scan
+// runs it goes to the scan's working copy in state, which the scan commits; otherwise straight to the file.
+void setDevFacts(Map changes) {
+    if (!changes) return
+    if (scanEffectivelyActive()) {
+        changes.each { Object k, Object v -> state[k as String] = v }
+        return
+    }
+    commitDeviceFacts(changes)
+}
+
+// The one place facts saved in state are moved to the file (2.4.60), and the place a stale write-back of them is
+// dropped. Also repairs a pointer a stale write-back nulled, from atomicState, so readers find the file again.
+// Never during a scan: the scan's copies in state are its working data. Hub cost: nothing when there is nothing to
+// move; otherwise one file write, or one atomicState read for the pointer repair.
+void migrateDeviceFactsJob() {
+    if (scanEffectivelyActive()) return
+    try {
+        Map inState = deviceFactsFromState()
+        if (state.deviceFactsCommittedAt == null && atomicState.deviceFactsCommittedAt != null) {
+            state.deviceFactsCommittedAt = atomicState.deviceFactsCommittedAt
+        }
+        if (inState) {
+            if (state.deviceFactsCommittedAt != null && deviceFactsStored() != null) {
+                // The file is the newer account: everything outside a scan writes there.
+                DEVICE_FACT_KEYS.each { String k -> if (state.containsKey(k)) state.remove(k) }
+            } else {
+                commitDeviceFacts(inState)
+            }
+        }
+        // 2.4.55 to 2.4.59 stored HAI's whole capability list here on every HAI redraw (about 100 KB): the summary
+        // was taken before the list was stripped. Nothing reads it from state; the readers fetch it themselves.
+        if (state.haiFeed instanceof Map && (state.haiFeed as Map).containsKey('capabilities')) {
+            state.haiFeed = haiFeedSummary(state.haiFeed as Map)
+        }
+    } catch (Exception e) {
+        log.warn "${app.label}: the saved device facts could not be moved to their file yet, they stay where they are: ${e.message}"
+    }
+}
+
+// Whether migrateDeviceFactsJob() has anything to do, from state alone (no atomicState read).
+boolean deviceFactsNeedMigration() {
+    if (DEVICE_FACT_KEYS.any { String k -> state.containsKey(k) }) return true
+    if (state.haiFeed instanceof Map && (state.haiFeed as Map).containsKey('capabilities')) return true
+    // A pointer lost to a stale write-back, on an install whose facts were moved earlier in this code load.
+    return state.deviceFactsCommittedAt == null && DEVICE_FACTS.containsKey("${app.id}".toString())
 }
 
 // Self-heals a race confirmed live 2026-08-30: state.graph can be clobbered
@@ -1287,7 +1450,7 @@ void selfHealGraphIfNeeded() {
     if (!(kept?.appInfo)) return
     log.warn "${app.label}: the saved map could not be read - rebuilding it from the last scan's results instead of requiring a fresh scan"
     if (diagOn()) log.info "${app.label}: self-heal rebuilding the graph - ${lockVsState()}"
-    state.hubVariableInventory = fetchHubVariableInventory()
+    setDevFacts([hubVariableInventory: fetchHubVariableInventory()])
     Map healedInfo = new LinkedHashMap(kept.appInfo as Map)
     // As finishScan does: the flowcharts now live in the graph, so the app list does not keep a second copy.
     Map graph = buildGraph(healedInfo)
@@ -1959,7 +2122,7 @@ String compatibilitySummary(Map graph) {
         s << "<b style='color:#c0392b'>${devUnreadable} ${devUnreadable == 1 ? 'device' : 'devices'} could not be read</b> and are missing from this map, along with any app only discoverable through them. "
     }
     int appCount = appCountForDisplay()
-    int deviceCount = (state.deviceLabels ?: [:]).size()
+    int deviceCount = (devFact('deviceLabels') ?: [:]).size()
     int nodeCount = (graph.nodes ?: []).size()
     int relationshipCount = (graph.edges ?: []).size()
     int inert = (state.appsInert ?: 0) as Integer
@@ -1969,7 +2132,7 @@ String compatibilitySummary(Map graph) {
     // (complete or complete-with-gaps) - a failed/not-supported inventory has
     // no real count to report, and showing 0 would misrepresent "could not
     // ask the hub" as "the hub has none".
-    Map hubVarInv = (state.hubVariableInventory ?: [:]) as Map
+    Map hubVarInv = (devFact('hubVariableInventory') ?: [:]) as Map
     String hubVarInvStatus = "${hubVarInv.status}"
     if (hubVarInvStatus == 'complete' || hubVarInvStatus == 'complete-with-gaps') {
         int hubVarCount = (hubVarInv.count ?: 0) as Integer
@@ -3740,6 +3903,8 @@ void finishScan(data = null) {
         // keeps the migration-ratings cache key moving when the engine's
         // features change. Dropping the fetch would quietly demote that key to
         // a version string that does not move between builds.
+        // 2.4.60: a scan reads both channels' files afresh, whatever is held in memory.
+        haiStateFilesForget()
         Map fetchedFeed = new LinkedHashMap(fetchHaiFeed())
         fetchedFeed.remove('capabilities')
         // 2.4.34: its rules go into the graph below and are not kept in state a second time. buildGraph()
@@ -3857,6 +4022,10 @@ void finishScan(data = null) {
         // snapshotPredatesGraphCommit(). 2.4.34: graph and app list go to their
         // file first, and the marker moves only once it is written.
         Long graphCommittedAt = now()
+        // 2.4.60: this scan's device facts leave state for their file first (see commitDeviceFacts()), so the
+        // executions after this one load a small state. Before the map, so a published map never names facts
+        // that are only in state.
+        commitDeviceFacts(deviceFactsFromState())
         commitPublishedScan(graph, appInfo, graphCommittedAt)
         atomicState.graphVersion = GRAPH_SCHEMA
         state.graphVersion = GRAPH_SCHEMA  // also in state: a stale write-back nulled the atomic one (2.4.32)
@@ -3906,7 +4075,7 @@ void finishScan(data = null) {
 
         if (diagOn()) {
             log.info "${app.label}: scan complete in ${state.lastScanDurationSeconds}s - " +
-                     "${appInfo.size()} app(s), ${(state.deviceLabels as Map).size()} device(s)"
+                     "${appInfo.size()} app(s), ${((devFact('deviceLabels') ?: [:]) as Map).size()} device(s)"
             log.info "${app.label}: webCoRE decode - ${webcoreDecodeSummary()}"
         }
     }
@@ -7868,7 +8037,7 @@ Map webcoreMigrationAssessmentResult(String rawAppId) {
         if (decoded.status == 'not-present') return [http: 200, body: [status: 'not-present']]
         if (decoded.status != 'complete' || !(decoded.document instanceof Map)) return [http: 422, body: [status: 'error', error: 'decode-failed']]
 
-        Map inventory = (((state.hubVariableInventory ?: [:]) as Map).variables ?: [:]) as Map
+        Map inventory = (((devFact('hubVariableInventory') ?: [:]) as Map).variables ?: [:]) as Map
         Map hubVariableTypes = [:]
         inventory.each { k, v -> hubVariableTypes[webcoreMigrationStr(k)] = normalizeHubVariableType((v instanceof Map) ? webcoreMigrationStr((v as Map).type) : null) }
         String parentId = webcoreMigrationStr((entry as Map).parent ?: '')
@@ -9721,7 +9890,7 @@ List buildVisualRuleBuilderFlow(Map st) {
     List edges = (graphDoc.edges ?: []) as List
     if (!nodes) return []
 
-    Map deviceLabels = (state.deviceLabels ?: [:]) as Map
+    Map deviceLabels = (devFact('deviceLabels') ?: [:]) as Map
     Map nodesById = [:]
     nodes.each { n -> if (n instanceof Map) nodesById["${(n as Map).id}"] = n as Map }
 
@@ -11498,7 +11667,7 @@ List variableConstructsFor(Object raw) {
     if (!(raw instanceof Map)) return []
     Map rv = raw as Map
     Set<String> out = new LinkedHashSet<String>()
-    Map inventory = (((state.hubVariableInventory ?: [:]) as Map).variables ?: [:]) as Map
+    Map inventory = (((devFact('hubVariableInventory') ?: [:]) as Map).variables ?: [:]) as Map
     Set<String> hubTypes = new LinkedHashSet<String>()
     ((rv.variableReferences ?: []) as List).each { Object r ->
         if (!(r instanceof Map)) return
@@ -13358,8 +13527,9 @@ Map hamDecodeDetail() {
 // carried the field. A caller omits the key for null. Defaulting that to []
 // would tell HAI "none disabled" about a hub it was never told about.
 List hamDecodeDisabledDevices() {
-    if (state.deviceDisabledChecked != true || !(state.deviceDisabled instanceof List)) return null
-    List ids = ((state.deviceDisabled as List).collect { "${it}".toString() }).unique()
+    Object disabledList = devFact('deviceDisabled')
+    if (devFact('deviceDisabledChecked') != true || !(disabledList instanceof List)) return null
+    List ids = ((disabledList as List).collect { "${it}".toString() }).unique()
     return ids.sort { String a, String b ->
         boolean an = a.isLong(), bn = b.isLong()
         if (an && bn) return (a as Long) <=> (b as Long)
@@ -13375,7 +13545,7 @@ List hamDecodeDisabledDevices() {
 // rule 3523 and compared to "true" in rule 2180. The hub's own type settles it.
 // Empty when the inventory failed, never guessed.
 Map hamDecodeHubVariableTypes() {
-    Map inv = (state.hubVariableInventory ?: [:]) as Map
+    Map inv = (devFact('hubVariableInventory') ?: [:]) as Map
     if (inv.status != 'complete') return [:]
     Map out = [:]
     ((inv.variables ?: [:]) as Map).each { Object k, Object v ->
@@ -14335,11 +14505,15 @@ Map fetchHaiFeed() {
 // carries them. Read again only when neither has them, which is after a code reload or a reboot.
 @Field static final ConcurrentHashMap<String, Map> HAI_FEED_RULES = new ConcurrentHashMap<>()
 
+// What state keeps of a feed: its status and hashes, never its rules or capability list. 2.4.60: the capability
+// list too (about 100 KB): haiFeedRefresh() stored the summary before stripping it, so from 2.4.55 every HAI redraw
+// put the whole list into state, which every execution then loaded. Its readers fetch it themselves.
 Map haiFeedSummary(Map feed) {
     Map summary = new LinkedHashMap(feed ?: [:])
     summary.remove('nodes')
     summary.remove('edges')
     summary.remove('flows')
+    summary.remove('capabilities')
     return summary
 }
 
@@ -14374,8 +14548,11 @@ void haiApplyStateWord(Map node, String status, boolean disabled) {
     }
 }
 
+// keptFlows (2.4.60): rule ids whose flow in `flows` was only carried over from the previous build (buildGraph's
+// priorFlows), not decoded by the hub scan. The feed's current flow replaces those. Before, a HAI rule's flowchart
+// carried over from the last build always won, so a live redraw updated its lines but not its steps.
 void mergeHaiFeed(Map feed, Map<String, Map> nodes, List<Map> edges, Map flows, Set<String> seen,
-                  Map labels, Set disabledDevices) {
+                  Map labels, Set disabledDevices, Set keptFlows = null) {
     if ("${feed?.state}" != 'OK') return
     Set<String> feedRuleIds = new LinkedHashSet<String>()
     ((feed.nodes ?: []) as List).each { Object raw ->
@@ -14480,17 +14657,26 @@ void mergeHaiFeed(Map feed, Map<String, Map> nodes, List<Map> edges, Map flows, 
     // actually holds, and never over a flow the hub scan decoded itself.
     ((feed.flows ?: [:]) as Map).each { Object rawId, Object rawSteps ->
         String id = "${rawId ?: ''}".trim()
-        if (!id || !nodes[id] || flows.containsKey(id)) return
+        if (!id || !nodes[id] || (flows.containsKey(id) && !(keptFlows?.contains(id)))) return
         if (!(rawSteps instanceof List) || !((rawSteps as List))) return
         flows[id] = (rawSteps as List).findAll { it instanceof Map }
     }
 }
 
+// The map, from the app list and the stored device facts. See buildGraphParts().
 Map buildGraph(Map appInfoIn = null) {
-    Map labels = (state.deviceLabels ?: [:]) as Map
-    Map deviceCaps = (state.deviceCapabilities ?: [:]) as Map
-    Map deviceTypes = (state.deviceTypes ?: [:]) as Map
-    Set disabledDevices = (state.deviceDisabled ?: []) as Set
+    return buildGraphParts(appInfoIn).graph as Map
+}
+
+// 2.4.60: the build in two parts. `base` is everything the app list and device facts decide: every node and edge
+// the hub scan found, before HAI's rules are merged in. graphTail() merges HAI's feeds into a copy of it and
+// finishes the graph. A HAI redraw changes only the feeds, so haiFeedRefresh() keeps the base of the last rebuild
+// in memory (GRAPH_BASE) and runs only the tail, instead of this whole build over every app.
+Map buildGraphParts(Map appInfoIn = null) {
+    Map labels = (devFact('deviceLabels') ?: [:]) as Map
+    Map deviceCaps = (devFact('deviceCapabilities') ?: [:]) as Map
+    Map deviceTypes = (devFact('deviceTypes') ?: [:]) as Map
+    Set disabledDevices = (devFact('deviceDisabled') ?: []) as Set
     Map iconOverrides = (state.deviceIconOverrides ?: [:]) as Map
     Map iconNotes = (state.deviceIconNotes ?: [:]) as Map
     Map appInfo = appInfoIn != null ? appInfoIn : appInfoData()
@@ -14505,11 +14691,13 @@ Map buildGraph(Map appInfoIn = null) {
     // and a linear contains() over a growing List made the whole build quadratic.
     Set<String> seen = new LinkedHashSet<>()
     Map flows = [:]
+    // Rule ids whose flow is only the previous build's (2.4.60): HAI's feed may replace those. See mergeHaiFeed().
+    Set<String> keptFlows = new LinkedHashSet<String>()
     Map nameCache = [:]
     // Not while a scan builds: the previous graph is not held then (see startScan()).
     Map priorFlows = scanEffectivelyActive() ? [:] : (((graphData() ?: [:]) as Map).flows as Map ?: [:])
 
-    Map hubVarInventory = (state.hubVariableInventory ?: [:]) as Map
+    Map hubVarInventory = (devFact('hubVariableInventory') ?: [:]) as Map
     Map hubVarInventoryVars = (hubVarInventory.variables ?: [:]) as Map
 
     // Classified per rule (Gate C, v2.1.4), replacing the old hub-wide
@@ -14633,7 +14821,7 @@ Map buildGraph(Map appInfoIn = null) {
         }
     }
     int hubVarConnectorCount = 0
-    Map hubVarUsersState = (state.hubVariableUsers ?: [:]) as Map
+    Map hubVarUsersState = (devFact('hubVariableUsers') ?: [:]) as Map
     boolean hubVarUsersKnown = hubVarUsersState.status == 'complete'
     Map hubVarUsers = (hubVarUsersState.users ?: [:]) as Map
     Set haiParentAppIds = appInfo.findAll { Object id, Object raw ->
@@ -14884,7 +15072,10 @@ Map buildGraph(Map appInfoIn = null) {
             }
             flows[appNodeId] = resolvedFlow
         }
-        else if (priorFlows[appNodeId]) flows[appNodeId] = priorFlows[appNodeId]
+        else if (priorFlows[appNodeId]) {
+            flows[appNodeId] = priorFlows[appNodeId]
+            keptFlows << appNodeId
+        }
 
         roles.each { String devId, devRoles ->
             String devNodeId = "d${devId}"
@@ -15263,7 +15454,7 @@ Map buildGraph(Map appInfoIn = null) {
     // child known only through bulk inventory (never referenced by any app)
     // still has somewhere to attach. Deduped through the same `seen` set
     // every other edge source uses.
-    buildHasComponentEdges(nodes.keySet(), (state.deviceParents ?: [:]) as Map).each { Map hc ->
+    buildHasComponentEdges(nodes.keySet(), (devFact('deviceParents') ?: [:]) as Map).each { Map hc ->
         String key = "${hc.from}|${hc.to}|${hc.kind}"
         if (seen.contains(key)) return
         seen << key
@@ -15450,11 +15641,43 @@ Map buildGraph(Map appInfoIn = null) {
         }
     }
 
+    Map base = [nodes: nodes, edges: edges, flows: flows, seen: seen, keptFlows: keptFlows, labels: labels,
+                disabledDevices: disabledDevices, ruleVariables: ruleVariables, appInfo: appInfo,
+                hubVarUsersKnown: hubVarUsersKnown, hubVarUsers: hubVarUsers, haiParentAppIds: haiParentAppIds,
+                hubVarInventoryVars: hubVarInventoryVars, unresolvedHubVarReferences: unresolvedHubVarReferences,
+                webcoreVariableDecodeIssues: webcoreVariableDecodeIssues,
+                webcoreDeviceRelationshipIssues: webcoreDeviceRelationshipIssues, hubVarConnectorCount: hubVarConnectorCount]
+    // The kept base is a copy taken before the tail changes anything, so the next redraw starts from the hub
+    // scan's own account again.
+    Map kept = graphBaseCopy(base)
+    return [graph: graphTail(base), base: kept]
+}
+
+// The part of the graph that is not a pure function of the app list: HAI's rules, then the passes that read them.
+// Changes the base it is given (nodes, edges, flows), so callers pass a copy (graphBaseCopy()).
+// Hub cost: HAI's own feed from memory (HAI_FEED_RULES, read by the caller), the other channel's from memory while
+// its contentHash has not moved (haiStateFileFetch()), plus work proportional to HAI's rules and the hub's
+// variables. Reads no app and no device.
+Map graphTail(Map base) {
+    Map<String, Map> nodes = base.nodes as Map<String, Map>
+    List<Map> edges = base.edges as List<Map>
+    Map flows = base.flows as Map
+    Set<String> seen = base.seen as Set<String>
+    Map labels = base.labels as Map
+    Set disabledDevices = base.disabledDevices as Set
+    Set keptFlows = base.keptFlows as Set
+    Map ruleVariables = base.ruleVariables as Map
+    Map appInfo = base.appInfo as Map
+    boolean hubVarUsersKnown = base.hubVarUsersKnown == true
+    Map hubVarUsers = base.hubVarUsers as Map
+    Set haiParentAppIds = base.haiParentAppIds as Set
+    Map hubVarInventoryVars = base.hubVarInventoryVars as Map
+
     // Last, so every node and edge the hub scan found is already in place and
     // wins any collision with the feed's account of the same thing.
-    mergeHaiFeed(haiFeedForGraph(), nodes, edges, flows, seen, labels, disabledDevices)
+    mergeHaiFeed(haiFeedForGraph(), nodes, edges, flows, seen, labels, disabledDevices, keptFlows)
     // Rules of the other HAI channel on this hub (2.4.55), from that channel's own feed. See haiOtherChannelFeeds().
-    haiOtherChannelFeeds(nodes).each { Map other -> mergeHaiFeed(other, nodes, edges, flows, seen, labels, disabledDevices) }
+    haiOtherChannelFeeds(nodes).each { Map other -> mergeHaiFeed(other, nodes, edges, flows, seen, labels, disabledDevices, keptFlows) }
 
     // Both flows and ruleVariables are fully populated by every app at this
     // point - safe to run the label join now, once, rather than per-app
@@ -15484,10 +15707,10 @@ Map buildGraph(Map appInfoIn = null) {
     // The schema travels inside the graph (2.4.33): the separate graphVersion marker was nulled again after
     // a good scan by another execution's stale write-back, so the page called a fresh graph out of date.
     return [schema: GRAPH_SCHEMA, nodes: nodes.values().toList(), edges: edges, flows: flows,
-            hubVariableUnresolvedReferences: unresolvedHubVarReferences,
-            webcoreVariableDecodeIssues: webcoreVariableDecodeIssues,
-            webcoreDeviceRelationshipIssues: webcoreDeviceRelationshipIssues,
-            hubVariableConnectorCount: hubVarConnectorCount,
+            hubVariableUnresolvedReferences: base.unresolvedHubVarReferences,
+            webcoreVariableDecodeIssues: base.webcoreVariableDecodeIssues,
+            webcoreDeviceRelationshipIssues: base.webcoreDeviceRelationshipIssues,
+            hubVariableConnectorCount: base.hubVarConnectorCount,
             hubVariableReconciliation: hubVarReconciliation,
             // Gate C (v2.1.4): owner-scoped Local Variable definitions and
             // classified references, keyed by the same app node ID as flows -
@@ -15511,11 +15734,79 @@ void rebuildStoredGraph() {
 }
 
 // The rebuild with the app list it should hold: a single-app rescan passes its refreshed list.
+// 2.4.60: keeps this build's base (GRAPH_BASE) for the next HAI redraw, and skips the file write when the map
+// drawn is the one already saved. Hub cost: one buildGraph over the app list (grows with apps and devices); one
+// File Manager write of the map only when it changed.
 void rebuildStoredGraphFrom(Map appInfo) {
-    Map graph = buildGraph(appInfo)
+    Map parts = buildGraphParts(appInfo)
+    Long committedAt = now()
     // Kept in step with the other two commit sites, or every later render would
     // read as stale against a marker this one never advanced.
-    commitPublishedScan(graph, appInfo, now())
+    boolean written = commitPublishedScan(parts.graph as Map, appInfo, committedAt, true)
+    Long pointer = written ? committedAt : ((state.graphCommittedAtLocal ?: 0) as Long)
+    GRAPH_BASE.put("${app.id}".toString(), [base: parts.base, forCommit: pointer])
+    if (!written) return
+    atomicState.graphVersion = GRAPH_SCHEMA
+    state.graphVersion = GRAPH_SCHEMA
+}
+
+// ===================================================================================================================
+// The graph's base, kept for HAI redraws (2.4.60)
+//
+// A cache, in memory only, keyed by app id: the base of the last rebuild (see buildGraphParts()) and the commit it
+// was published as. A HAI redraw whose commit pointer in state still names that commit starts from a copy of it
+// and runs only graphTail(); any other commit (a scan, a settings change, a rescan, HAI's assess) moves the pointer,
+// and the next redraw builds in full again. A code reload empties it, which is the safe side.
+//
+// Hub cost: memory only, about one shallow copy of the map's nodes (a few hundred small maps) per instance; the
+// edges, flows and strings are shared with the published map, not copied.
+// ===================================================================================================================
+@Field static final ConcurrentHashMap<String, Map> GRAPH_BASE = new ConcurrentHashMap<>()
+
+// A copy of a base that graphTail() may change without changing the original: new node maps (the tail sets fields
+// on them), a new edge list, flow map and seen set (the tail adds to them). Everything else is read-only to the tail
+// and shared.
+Map graphBaseCopy(Map base) {
+    Map nodes = new LinkedHashMap()
+    ((base.nodes ?: [:]) as Map).each { Object id, Object n -> nodes[id] = (n instanceof Map) ? new LinkedHashMap(n as Map) : n }
+    Map out = new LinkedHashMap(base)
+    out.nodes = nodes
+    out.edges = new ArrayList((base.edges ?: []) as List)
+    out.flows = new LinkedHashMap((base.flows ?: [:]) as Map)
+    out.seen = new LinkedHashSet((base.seen ?: []) as Set)
+    return out
+}
+
+// ===================================================================================================================
+// A rescan's map, answered first and written after (2.4.60)
+//
+// A rescan of one rule used to rebuild the map and write the whole published file (about 1 MB) before it answered,
+// measured at 4.2 s on the hub. It now keeps the rebuilt map in memory, where every reader in this code load finds it
+// at once (PUBLISHED_SCAN, ahead of the file), answers with its slice, and writes the file a second later in an
+// execution of its own. The pointer in state moves only when the file is written, so no reader follows a pointer to
+// a file that is not there. A newer commit landing first (a scan, another rescan) makes the held one moot.
+// ===================================================================================================================
+@Field static final ConcurrentHashMap<String, Map> HELD_PUBLISH = new ConcurrentHashMap<>()
+
+void holdPublishedScan(Map graph, Map appInfo, Map base) {
+    String key = "${app.id}".toString()
+    Long committedAt = now()
+    Map held = [committedAt: committedAt, graph: graph, appInfo: appInfo]
+    PUBLISHED_SCAN.put(key, held)
+    HELD_PUBLISH.put(key, held)
+    GRAPH_BASE.put(key, [base: base, forCommit: committedAt])
+    runIn(1, 'commitHeldPublishedScan', [overwrite: true])
+}
+
+// Hub cost: one File Manager write of the map, in its own execution; nothing when nothing is held.
+void commitHeldPublishedScan() {
+    String key = "${app.id}".toString()
+    Map held = HELD_PUBLISH.remove(key)
+    if (!held) return
+    // A scan publishes its own map; a newer commit already holds everything this one did.
+    if (scanEffectivelyActive()) return
+    if (((held.committedAt ?: 0) as Long) <= ((state.graphCommittedAtLocal ?: 0) as Long)) return
+    commitPublishedScan(held.graph as Map, held.appInfo as Map, held.committedAt as Long)
     atomicState.graphVersion = GRAPH_SCHEMA
     state.graphVersion = GRAPH_SCHEMA
 }
@@ -16113,7 +16404,7 @@ List hubRoomList() {
     // Fallback: the rooms the last scan actually saw on devices. Empty rooms
     // are invisible this way, which is why it is the fallback and not the
     // source - the panel says so rather than quietly showing a short list.
-    Map deviceRooms = (state.deviceRooms ?: [:]) as Map
+    Map deviceRooms = (devFact('deviceRooms') ?: [:]) as Map
     Set seen = [] as Set
     deviceRooms.each { Object k, Object v ->
         String name = v == null ? '' : "${v}".trim()
@@ -16200,14 +16491,17 @@ Map roomPlanApplyMoves(Map moves) {
     // The panel's device list is built from scan state, so without this a
     // confirmed move is contradicted by the next reload.
     if (after.ok) {
-        Map rooms = (state.deviceRooms ?: [:]) as Map
+        // A copy: devFact() hands out the cached facts every reader shares (2.4.60).
+        Map rooms = new LinkedHashMap((devFact('deviceRooms') ?: [:]) as Map)
         Map nameById = tree.roomNames as Map
         intended.each { Object devId, Object wantRoom ->
             String key = devId.toString()
             if (mismatched.contains(key)) return
             rooms[key] = wantRoom ? (nameById[wantRoom.toString()] ?: '').toString() : ''
         }
-        state.deviceRooms = rooms
+        // Hub cost (2.4.60): one write of the device facts file per confirmed move, not a state key every
+        // execution loads.
+        setDevFacts([deviceRooms: rooms])
     }
 
     timings.compareMs = now() - tCompare
@@ -16459,9 +16753,9 @@ Map roomPlanDeleteRoom(String roomId, List deviceIds = []) {
     // The panel's own room map follows, or they keep showing in a room that no longer exists.
     List freed = (deviceIds ?: []).collect { "${it}".toString() }
     if (freed) {
-        Map rooms = (state.deviceRooms ?: [:]) as Map
+        Map rooms = new LinkedHashMap((devFact('deviceRooms') ?: [:]) as Map)
         freed.each { String devId -> rooms[devId] = '' }
-        state.deviceRooms = rooms
+        setDevFacts([deviceRooms: rooms])
     }
     return [ok: true, id: roomId, freed: freed.size()]
 }
@@ -16496,7 +16790,7 @@ String roomPlanJson(String message) {
         // devices became invisible to it while sitting in a room.
         Map labels = snap.deviceLabel as Map
         deviceRooms.each { Object devId, Object roomName ->
-            if (!((state.deviceRooms ?: [:]) as Map).containsKey("${devId}")) {
+            if (!((devFact('deviceRooms') ?: [:]) as Map).containsKey("${devId}")) {
                 hubOnlyDevices << [id: "${devId}", name: "${labels["${devId}"] ?: "Device ${devId}"}",
                                    room: "${roomName}"]
             }
@@ -16635,10 +16929,10 @@ Map iconOverridesSaveMapping() {
 }
 
 String iconOverridesJson() {
-    Map labels = (state.deviceLabels ?: [:]) as Map
-    Map rooms = (state.deviceRooms ?: [:]) as Map
-    Map caps = (state.deviceCapabilities ?: [:]) as Map
-    Map types = (state.deviceTypes ?: [:]) as Map
+    Map labels = (devFact('deviceLabels') ?: [:]) as Map
+    Map rooms = (devFact('deviceRooms') ?: [:]) as Map
+    Map caps = (devFact('deviceCapabilities') ?: [:]) as Map
+    Map types = (devFact('deviceTypes') ?: [:]) as Map
     Map overrides = (state.deviceIconOverrides ?: [:]) as Map
     Map notes = (state.deviceIconNotes ?: [:]) as Map
 
@@ -16687,9 +16981,18 @@ String iconOverridesJson() {
 // Re-reads label, type and disabled for the given devices from the hub-wide
 // list, leaving every other device's stored facts alone. Capabilities are not
 // refreshed: those come from the scan's per-driver fetches.
-Map refreshDeviceFacts(Set<String> deviceIds) {
+// learnedLabels (2.4.60): names processAppRelationships() found for devices the facts had no label for. The
+// rescans used to add them by mutating state.deviceLabels in place; the facts now live in a shared cache, so they
+// work on a copy and pass what they learnt here, to be saved with the same write.
+// Hub cost: one hub-wide device list read (as before); one device facts file write only when something changed.
+Map refreshDeviceFacts(Set<String> deviceIds, Map learnedLabels = [:]) {
     Map out = [checked: deviceIds.size(), changed: [], error: null]
-    if (!deviceIds) return out
+    if (!deviceIds) {
+        Map known = (devFact('deviceLabels') ?: [:]) as Map
+        Map add = ((learnedLabels ?: [:]) as Map).findAll { Object k, Object v -> !known.containsKey(k) }
+        if (add) setDevFacts([deviceLabels: new LinkedHashMap(known) + add])
+        return out
+    }
     Map bulk = fetchDeviceListBulk()
     if (bulk.error) {
         out.error = "${bulk.error}"
@@ -16699,10 +17002,14 @@ Map refreshDeviceFacts(Set<String> deviceIds) {
     Map allTypes = (bulk.types ?: [:]) as Map
     Set<String> allDisabled = new LinkedHashSet<String>(((bulk.disabledDevices ?: []) as List).collect { "${it}".toString() })
 
-    Map labels = new LinkedHashMap((state.deviceLabels ?: [:]) as Map)
-    Map types = new LinkedHashMap((state.deviceTypes ?: [:]) as Map)
-    Set<String> disabled = new LinkedHashSet<String>(((state.deviceDisabled ?: []) as List).collect { "${it}".toString() })
+    Map labels = new LinkedHashMap((devFact('deviceLabels') ?: [:]) as Map)
+    Map types = new LinkedHashMap((devFact('deviceTypes') ?: [:]) as Map)
+    Set<String> disabled = new LinkedHashSet<String>(((devFact('deviceDisabled') ?: []) as List).collect { "${it}".toString() })
     List changed = []
+    boolean learned = false
+    ((learnedLabels ?: [:]) as Map).each { Object k, Object v ->
+        if (!labels.containsKey(k)) { labels[k] = v; learned = true }
+    }
 
     deviceIds.each { String devId ->
         if (allLabels.containsKey(devId) && labels[devId] != allLabels[devId]) {
@@ -16721,9 +17028,8 @@ Map refreshDeviceFacts(Set<String> deviceIds) {
         }
     }
 
-    state.deviceLabels = labels
-    state.deviceTypes = types
-    state.deviceDisabled = disabled.toList()
+    // 2.4.60: to the device facts file (one write), only when something changed.
+    if (changed || learned) setDevFacts([deviceLabels: labels, deviceTypes: types, deviceDisabled: disabled.toList()])
     out.changed = changed
     return out
 }
@@ -16794,7 +17100,9 @@ Map rescanMapping() {
         }
         Map deviceFacts = refreshDeviceFacts(scope)
 
-        Map labels = (state.deviceLabels ?: [:]) as Map
+        // A copy: processAppRelationships() adds names to it, and devFact() hands out the shared cache (2.4.60).
+        Map knownLabels = (devFact('deviceLabels') ?: [:]) as Map
+        Map labels = new LinkedHashMap(knownLabels)
         String hubTimeZone = hubTimeZoneId()
         List refreshed = []
         List failed = []
@@ -16816,16 +17124,23 @@ Map rescanMapping() {
             ((((appInfo[appId] ?: [:]) as Map).roles ?: [:]) as Map).keySet().each { after << "${it}".toString() }
         }
         after.removeAll(scope)
+        Map learned = labels.findAll { Object k, Object v -> !knownLabels.containsKey(k) }
         if (after) {
-            Map extra = refreshDeviceFacts(after)
+            Map extra = refreshDeviceFacts(after, learned)
             deviceFacts = [checked: (deviceFacts.checked as Integer) + (extra.checked as Integer),
                            changed: (deviceFacts.changed as List) + (extra.changed as List),
                            error: deviceFacts.error ?: extra.error]
+        } else if (learned) {
+            refreshDeviceFacts([] as Set<String>, learned)
         }
 
+        // 2.4.60: the rebuilt map is answered from memory and written to its file a second later, in its own
+        // execution (see holdPublishedScan()). HAI's feeds come from memory when unchanged (haiStateFileFetch()).
+        // Hub cost: the reads above, one buildGraph over the stored app list, no file write in this request.
         Map slice = [:]
         if (refreshed) {
-            rebuildStoredGraphFrom(appInfo)
+            Map parts = buildGraphParts(appInfo)
+            holdPublishedScan(parts.graph as Map, appInfo, parts.base as Map)
             slice = rescanSlice(refreshed)
         }
         return render(status: 200, contentType: 'application/json',
@@ -16923,13 +17238,16 @@ void ensureHaiAssessSubscription(boolean force = false) {
 // describe the same rule differently.
 //
 // Hub cost: one extra local file read per graph build (a scan, a settings change, or a HAI redraw), about 190 KB
-// for 260 HAI nodes and growing with the other channel's HAI rules; a missing file is one quick 404.
+// for 260 HAI nodes and growing with the other channel's HAI rules; a missing file is one quick 404. Since 2.4.60
+// only a scan, a changed file or a copy older than ten minutes reads it; otherwise it comes from memory.
 List<Map> haiOtherChannelFeeds(Map<String, Map> nodes) {
     List<String> own = haiFeedNames(HAI_STATE_FILE)
     List<String> others = [HAI_STATE_FILE, HAI_STATE_FILE.replace('.json', '-dev.json')].findAll { !own.contains(it) }
     List<Map> out = []
     others.each { String name ->
-        Map fetched = httpFetch("${LOOPBACK_BASE}/local/${name}".toString(), HAI_FEED_TIMEOUT_SEC, [contentType: 'application/json'])
+        // 2.4.60: from memory while its contentHash has not moved, so a notice for this map's own channel, a
+        // settings change or a rescan does not read the other channel's file again (haiStateFileFetch()).
+        Map fetched = haiStateFileFetch(name)
         if (!fetched.ok || !(fetched.data instanceof Map)) return
         Map feed = fetched.data as Map
         if ("${feed.contract ?: ''}".trim() != HAI_FEED_CONTRACT || feed.error) return
@@ -16955,6 +17273,41 @@ List<Map> haiOtherChannelFeeds(Map<String, Map> nodes) {
     return out
 }
 
+// HAI's state files as last read, per map and file name (2.4.60): [at, contentHash, fetched]. A cache, in memory
+// only. A copy is used while it is younger than HAI_STATE_FILE_MAX_AGE_MS and no notice has named a different
+// contentHash for its file (HAI_FEED_SEEN_HASH); otherwise the file is read again. A scan forgets every copy first.
+// Used for the other channel's file (haiOtherChannelFeeds()); this map's own file is read by fetchHaiFeed(), which
+// the parity feed lock pins, and kept in HAI_FEED_RULES. Hub cost: one local read of the file (about 190 KB, growing
+// with HAI's rules) per change or per ten minutes, instead of one per graph build; memory for one parsed copy.
+@Field static final ConcurrentHashMap<String, Map> HAI_STATE_FILES = new ConcurrentHashMap<>()
+@Field static final long HAI_STATE_FILE_MAX_AGE_MS = 600000L
+
+// The httpFetch() result for HAI's state file `name` ([ok, data, ...]), from memory when the copy is current.
+// Callers treat it as read-only: later readers share it.
+Map haiStateFileFetch(String name) {
+    String key = "${app.id}:${name}".toString()
+    Map hit = HAI_STATE_FILES.get(key)
+    String seen = HAI_FEED_SEEN_HASH.get(key)
+    if (hit && now() - ((hit.at ?: 0) as Long) < HAI_STATE_FILE_MAX_AGE_MS && (!seen || seen == hit.contentHash)) {
+        return hit.fetched as Map
+    }
+    Map fetched = httpFetch("${LOOPBACK_BASE}/local/${name}".toString(), HAI_FEED_TIMEOUT_SEC, [contentType: 'application/json'])
+    if (fetched.ok && fetched.data instanceof Map) {
+        String hash = "${(fetched.data as Map).contentHash ?: ''}".toString()
+        HAI_STATE_FILES.put(key, [at: now(), contentHash: hash, fetched: fetched])
+        // This map has now seen this content, so a notice for it (sent just before this read) redraws nothing.
+        if (hash) HAI_FEED_SEEN_HASH.put(key, hash)
+    } else {
+        HAI_STATE_FILES.remove(key)
+    }
+    return fetched
+}
+
+void haiStateFilesForget() {
+    String prefix = "${app.id}:".toString()
+    HAI_STATE_FILES.keySet().findAll { String k -> k.startsWith(prefix) }.each { HAI_STATE_FILES.remove(it) }
+}
+
 void haiFeedChangedHandler(evt) {
     Object parsed = null
     try { parsed = new groovy.json.JsonSlurper().parseText("${evt?.value ?: ''}") } catch (Exception ex) { return }
@@ -16969,17 +17322,48 @@ void haiFeedChangedHandler(evt) {
     String key = "${app.id}:${file}".toString()
     if (hash && HAI_FEED_SEEN_HASH.get(key) == hash) return
     if (hash) HAI_FEED_SEEN_HASH.put(key, hash)
+    // 2.4.60: which files changed, so the redraw reads only those (see haiFeedRefresh()).
+    HAI_FEED_PENDING.put("${app.id}|${file}".toString(), true)
     runIn(HAI_FEED_REFRESH_DELAY_SEC, 'haiFeedRefresh', [overwrite: true])
 }
+
+// The HAI files named by notices since the last redraw, keyed "<app id>|<file>" (2.4.60). In memory: after a code
+// reload it is empty, and the redraw then reads this map's own channel as before.
+@Field static final ConcurrentHashMap<String, Boolean> HAI_FEED_PENDING = new ConcurrentHashMap<>()
 
 // The last contentHash seen per map and feed file, from HAI's haiFeedChanged notices (see haiFeedChangedHandler).
 @Field static final ConcurrentHashMap<String, String> HAI_FEED_SEEN_HASH = new ConcurrentHashMap<>()
 
+// The redraw a HAI notice schedules. 2.4.60: each of HAI's two files is read only if a notice named it (this map's
+// own, through fetchHaiFeed()) or its contentHash moved (the other, through haiStateFileFetch()), so a notice for
+// one channel no longer reads the other; when the map's last rebuild is still
+// the published one, only HAI's part is redrawn (graphTail() on a copy of GRAPH_BASE) instead of buildGraph over
+// every app; and the file is written only when the drawn map changed. It also moves an older install's device facts
+// out of state (migrateDeviceFactsJob()), since this is the execution that runs without anyone opening the app.
+// Hub cost per notice with a new hash: one read of the file that changed (about 190 KB), the HAI part of the build
+// (grows with HAI's rules, not with apps or devices) or, after any other commit, one full build; one File Manager
+// write of the map (about 1 MB) only when it changed. Reads no app and no device.
 void haiFeedRefresh() {
     if (scanEffectivelyActive()) return
+    migrateDeviceFactsJob()
     Map appInfo = appInfoData()
     if (!appInfo || !graphData()) return
+    String key = "${app.id}".toString()
+    String prefix = "${key}|".toString()
+    List<String> pendingKeys = HAI_FEED_PENDING.keySet().findAll { String k -> k.startsWith(prefix) } as List<String>
+    pendingKeys.each { HAI_FEED_PENDING.remove(it) }
+    List<String> changedFiles = pendingKeys.collect { String k -> k.substring(prefix.length()) }
+    Map kept0 = HAI_FEED_RULES.get(key) as Map
+    // This map's own channel is read only when its file changed (or nothing says which did); a notice for the
+    // other channel alone reuses the copy in memory, and haiOtherChannelFeeds() reads that one file.
+    boolean ownChanged = !changedFiles || kept0 == null || "${kept0.state}" != 'OK' ||
+                         haiFeedNames(HAI_STATE_FILE).any { String n -> changedFiles.contains(n) }
+    if (!ownChanged) {
+        haiRedrawFromFeeds(kept0, appInfo)
+        return
+    }
     Map fresh = new LinkedHashMap(fetchHaiFeed())
+    fresh.remove('capabilities')
     state.haiFeed = haiFeedSummary(fresh)
     // A failed read keeps the map as it is rather than redrawing it without HAI's rules; the settings page
     // reports the failure from state.haiFeed.
@@ -16987,10 +17371,31 @@ void haiFeedRefresh() {
         log.warn "${app.label}: HAI's rules changed but its feed could not be read, so the map was not redrawn: ${fresh.error}"
         return
     }
-    fresh.remove('capabilities')
-    HAI_FEED_RULES.put("${app.id}".toString(), fresh)
-    rebuildStoredGraphFrom(appInfo)
-    if (diagOn()) log.info "${app.label}: HAI's rules redrawn from its feed (${((fresh.nodes ?: []) as List).size()} node(s), ${((fresh.edges ?: []) as List).size()} edge(s))"
+    HAI_FEED_RULES.put(key, fresh)
+    haiRedrawFromFeeds(fresh, appInfo)
+}
+
+// The redraw itself, once HAI's own feed is in HAI_FEED_RULES: HAI's part only when the last rebuild is still the
+// published map, a full rebuild otherwise; the file written only when the map changed.
+void haiRedrawFromFeeds(Map fresh, Map appInfo) {
+    String key = "${app.id}".toString()
+    Map kept = GRAPH_BASE.get(key)
+    Long pointer = (state.graphCommittedAtLocal ?: 0) as Long
+    String how = 'in full'
+    if (kept && kept.forCommit == pointer && kept.base instanceof Map) {
+        Map base = kept.base as Map
+        Map graph = graphTail(graphBaseCopy(base))
+        Long committedAt = now()
+        boolean written = commitPublishedScan(graph, base.appInfo as Map, committedAt, true)
+        if (written) {
+            GRAPH_BASE.put(key, [base: base, forCommit: committedAt])
+            state.graphVersion = GRAPH_SCHEMA
+        }
+        how = written ? "HAI's part only" : 'HAI part unchanged, not written'
+    } else {
+        rebuildStoredGraphFrom(appInfo)
+    }
+    if (diagOn()) log.info "${app.label}: HAI's rules redrawn from its feed, ${how} (${((fresh.nodes ?: []) as List).size()} node(s), ${((fresh.edges ?: []) as List).size()} edge(s))"
 }
 
 // {requestId, all} or {requestId, ids}, or null for anything else. Ids are kept only when they are whole numbers.
@@ -17106,7 +17511,9 @@ void haiAssessFinishPending(boolean ok, String reason, Integer apps) {
 void haiAssessRescan(String rid, List ids) {
     Long started = now()
     Map appInfo = new LinkedHashMap(appInfoData())
-    Map labels = (state.deviceLabels ?: [:]) as Map
+    // A copy: processAppRelationships() adds names to it, and devFact() hands out the shared cache (2.4.60).
+    Map knownLabels = (devFact('deviceLabels') ?: [:]) as Map
+    Map labels = new LinkedHashMap(knownLabels)
     Set<String> scope = new LinkedHashSet<String>()
     String hubTimeZone = hubTimeZoneId()
     List refreshed = []
@@ -17131,7 +17538,7 @@ void haiAssessRescan(String rid, List ids) {
         return
     }
     // Devices the refreshed apps use, old and new, from one hub-wide list.
-    Map deviceFacts = refreshDeviceFacts(scope)
+    Map deviceFacts = refreshDeviceFacts(scope, labels.findAll { Object k, Object v -> !knownLabels.containsKey(k) })
     // A full scan that started meanwhile owns the published map; it publishes these apps too.
     if (scanEffectivelyActive()) {
         haiAssessReply(rid, [ok: false, reason: 'scanRunning',
@@ -17286,7 +17693,7 @@ String scanStatusJson(boolean forceRunning = false) {
         total: progTotal,
         queued: queued,
         apps: appCountForDisplay(),
-        devices: (state.deviceLabels ?: [:]).size(),
+        devices: (devFact('deviceLabels') ?: [:]).size(),
         error: state.scanError,
         compatOk: state.compatOk,
         compatDetail: state.compatDetail,
@@ -17448,7 +17855,7 @@ String buildMapHtml() {
     // direct device actions as the existing action relationship;
     // apps[].deviceRelationshipCoverage reports real per-piston coverage
     // (complete/partial/none/error) instead of a fixed not-decoded value.
-    Map hubVarInventoryMeta = (state.hubVariableInventory ?: [:]) as Map
+    Map hubVarInventoryMeta = (devFact('hubVariableInventory') ?: [:]) as Map
     Map scanMeta = [
         exportSchemaVersion: 14,
         // Versions the rmConstructs token spelling and meaning only, separately
