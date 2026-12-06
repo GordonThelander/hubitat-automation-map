@@ -79,7 +79,7 @@ import java.security.MessageDigest
 // otherwise show up as an app referencing every device on the hub, and the
 // release would do the same from the dev copy's point of view.
 @Field static final String APP_FAMILY = 'Automation Map'
-@Field static final String APP_VERSION = '2.4.60'
+@Field static final String APP_VERSION = '2.4.61'
 // Production-build profile (backlog item 16 / production_build_methodology.md
 // phase 2). BUILD_CHANNEL is substituted to 'production' by the generated
 // production candidate; every intentional Dev/production behaviour
@@ -1377,6 +1377,8 @@ void setDevFacts(Map changes) {
 // dropped. Also repairs a pointer a stale write-back nulled, from atomicState, so readers find the file again.
 // Never during a scan: the scan's copies in state are its working data. Hub cost: nothing when there is nothing to
 // move; otherwise one file write, or one atomicState read for the pointer repair.
+// 2.4.61: also moves the piston ratings to their file (migrateMigrationRatings()) and trims an old-length genTrace;
+// each costs nothing when state holds neither.
 void migrateDeviceFactsJob() {
     if (scanEffectivelyActive()) return
     try {
@@ -1400,12 +1402,24 @@ void migrateDeviceFactsJob() {
     } catch (Exception e) {
         log.warn "${app.label}: the saved device facts could not be moved to their file yet, they stay where they are: ${e.message}"
     }
+    // 2.4.61: the piston ratings cache (about 38 KB) moves to its own file too, and a trace saved at the old
+    // length of 60 is cut to GEN_TRACE_MAX now rather than at the next scan, which may be days away.
+    try {
+        if (state.genTrace instanceof List && (state.genTrace as List).size() > GEN_TRACE_MAX) {
+            state.genTrace = (state.genTrace as List).takeRight(GEN_TRACE_MAX)
+        }
+        migrateMigrationRatings()
+    } catch (Exception e) {
+        log.warn "${app.label}: the saved piston ratings could not be moved to their file yet, they stay where they are: ${e.message}"
+    }
 }
 
 // Whether migrateDeviceFactsJob() has anything to do, from state alone (no atomicState read).
 boolean deviceFactsNeedMigration() {
     if (DEVICE_FACT_KEYS.any { String k -> state.containsKey(k) }) return true
     if (state.haiFeed instanceof Map && (state.haiFeed as Map).containsKey('capabilities')) return true
+    if (state.containsKey('migrationRatingCache')) return true
+    if (state.genTrace instanceof List && (state.genTrace as List).size() > GEN_TRACE_MAX) return true
     // A pointer lost to a stale write-back, on an install whose facts were moved earlier in this code load.
     return state.deviceFactsCommittedAt == null && DEVICE_FACTS.containsKey("${app.id}".toString())
 }
@@ -2430,7 +2444,10 @@ String publishRefusal(Integer enumerated, Integer held, Integer witnessed) {
 // did not exist. Bounded to GEN_TRACE_MAX entries and privacy-safe by
 // construction - tokens, counts, phase and entry-path names only. No device
 // name, app label, variable, room or hub identifier is ever written here.
-@Field static final int GEN_TRACE_MAX = 60
+// 2.4.61: 60 -> 15. Nothing in the app reads the trail; it is for reading state after an incident, and the last
+// 15 lines cover the most recent scan (lock, enumerate, app phase, publish) and a few before it. At 60 it held
+// about 6.9 KB that every execution loaded and saved. Hub cost: about 1.7 KB of state, fixed.
+@Field static final int GEN_TRACE_MAX = 15
 @Field static final ConcurrentHashMap<String, List> GEN_TRACE_MEMORY = new ConcurrentHashMap<>()
 
 void genTrace(String event, Map fields = [:], boolean durable = true) {
@@ -7918,26 +7935,117 @@ void cacheMigrationRating(String appId, Map rating) {
 @Field static final int MIGRATION_CACHE_FLUSH_EVERY = 10
 @Field static final ConcurrentHashMap<String, Map> MIGRATION_RATINGS_PENDING = new ConcurrentHashMap<>()
 
+// 2.4.61: the ratings cache moves out of state. Up to 200 piston ratings (about 38 KB on the Dev hub, 6 Dec 2026)
+// were loaded and saved by every execution of this app, rated or not. They now live in
+// automation-map-<app id>-ratings.json, cached in memory (MIGRATION_RATINGS) and pointed to by
+// state.migrationRatingsCommittedAt. Every read goes through migrationRatingsStored() and every write through
+// commitMigrationRatings(); an install from before 2.4.61 moves once (migrateMigrationRatings()).
+// A cache of the file, keyed by app id: [committedAt, ratings, readFor]. State holds the pointer, not the ratings.
+@Field static final ConcurrentHashMap<String, Map> MIGRATION_RATINGS = new ConcurrentHashMap<>()
+// The pointer a missing or unreadable file was last tried at, so repeated readers do not ask the hub again.
+@Field static final ConcurrentHashMap<String, Long> MIGRATION_RATINGS_MISSING = new ConcurrentHashMap<>()
+
+String migrationRatingsFileName() {
+    return "automation-map-${app.id}-ratings.json".toString()
+}
+
+// The committed ratings, read-only: the memory copy while it is at least as new as the pointer, else the file
+// (read once per pointer), else state for an install whose ratings have not moved yet. Never null.
+// Hub cost: nothing per execution; one File Manager read (about 38 KB at 200 pistons) per commit per code load,
+// and only when the panel, an export or a rating asks. Grows with the number of pistons, capped at 200.
+Map migrationRatingsStored() {
+    String key = "${app.id}".toString()
+    if (state.migrationRatingCache instanceof Map && state.migrationRatingsCommittedAt == null
+            && !MIGRATION_RATINGS.containsKey(key)) {
+        return state.migrationRatingCache as Map
+    }
+    Long pointer = (state.migrationRatingsCommittedAt ?: 0) as Long
+    Map hit = MIGRATION_RATINGS.get(key)
+    if (hit && (((hit.committedAt ?: 0) as Long) >= pointer || hit.readFor == pointer)) return (hit.ratings ?: [:]) as Map
+    Map loaded = MIGRATION_RATINGS_MISSING.get(key) == pointer ? null : readMigrationRatingsFile(pointer)
+    if (loaded) return loaded.ratings as Map
+    return ((hit?.ratings ?: state.migrationRatingCache) ?: [:]) as Map
+}
+
+// One read of the ratings file into the memory cache; null (and remembered against the pointer) when there is no
+// readable file. Hub cost: one File Manager read.
+Map readMigrationRatingsFile(Long pointer) {
+    String key = "${app.id}".toString()
+    try {
+        byte[] bytes = downloadHubFile(migrationRatingsFileName())
+        if (bytes) {
+            Object parsed = new groovy.json.JsonSlurper().parseText(new String(bytes, 'UTF-8'))
+            if (parsed instanceof Map && (parsed as Map).ratings instanceof Map) {
+                Map loaded = [committedAt: (((parsed as Map).committedAt ?: 0) as Long),
+                              ratings: (parsed as Map).ratings as Map, readFor: pointer]
+                MIGRATION_RATINGS.put(key, loaded)
+                MIGRATION_RATINGS_MISSING.remove(key)
+                return loaded
+            }
+        }
+    } catch (Exception e) {
+        if (diagOn()) log.info "${app.label}: no ratings file to read (${e.message})"
+    }
+    MIGRATION_RATINGS_MISSING.put(key, pointer)
+    return null
+}
+
+// Writes the ratings to their file (oldest dropped past MIGRATION_CACHE_MAX), then moves the pointer and drops the
+// copy in state. The file is written before the pointer moves, so no reader follows a pointer to a missing file.
+// Hub cost: one File Manager write (about 38 KB at 200 pistons) per batch of MIGRATION_CACHE_FLUSH_EVERY ratings.
+void commitMigrationRatings(Map ratings) {
+    Map cache = new LinkedHashMap(ratings ?: [:])
+    if (cache.size() > MIGRATION_CACHE_MAX) {
+        List oldest = cache.entrySet().sort { ((it.value as Map).ratedAt ?: 0) as Long }.take(cache.size() - MIGRATION_CACHE_MAX)
+        oldest.each { cache.remove(it.key) }
+    }
+    Long committedAt = now()
+    uploadHubFile(migrationRatingsFileName(), JsonOutput.toJson([committedAt: committedAt, ratings: cache]).getBytes('UTF-8'))
+    String key = "${app.id}".toString()
+    MIGRATION_RATINGS.put(key, [committedAt: committedAt, ratings: cache])
+    MIGRATION_RATINGS_MISSING.remove(key)
+    state.migrationRatingsCommittedAt = committedAt
+    if (state.containsKey('migrationRatingCache')) state.remove('migrationRatingCache')
+}
+
+// The one place ratings saved in state move to their file (2.4.61), and where a stale write-back of them is
+// dropped (the file is the newer account once it exists). Hub cost: nothing when state holds no ratings; otherwise
+// one file read, plus one file write only for an install from before 2.4.61.
+void migrateMigrationRatings() {
+    if (!state.containsKey('migrationRatingCache')) return
+    String key = "${app.id}".toString()
+    // Looks for the file even with no pointer: a stale write-back can null the pointer and restore the old copy.
+    boolean fileHeld = MIGRATION_RATINGS.containsKey(key) ||
+        readMigrationRatingsFile((state.migrationRatingsCommittedAt ?: 0) as Long) != null
+    if (fileHeld) {
+        state.remove('migrationRatingCache')
+        if (state.migrationRatingsCommittedAt == null) {
+            state.migrationRatingsCommittedAt = ((MIGRATION_RATINGS.get(key)?.committedAt ?: now()) as Long)
+        }
+    } else {
+        commitMigrationRatings((state.migrationRatingCache ?: [:]) as Map)
+    }
+}
+
 // The stored ratings with any not yet written, newest winning. Read-only.
+// Hub cost: as migrationRatingsStored(); the pending ratings are in memory.
 Map migrationRatingCacheView() {
-    Map cache = new LinkedHashMap((state.migrationRatingCache ?: [:]) as Map)
+    Map cache = new LinkedHashMap(migrationRatingsStored())
     Map pending = MIGRATION_RATINGS_PENDING.get("${app.id}".toString()) as Map
     if (pending) cache.putAll(pending)
     return cache
 }
 
+// Writes the ratings rated since the last write. 2.4.61: to the ratings file, not state.
+// Hub cost: one file read (at most once per commit per code load) and one file write per batch.
 void flushMigrationRatingCache() {
-    // Never beside a scan: this execution's state snapshot would be written back over the scan's.
+    // Never beside a scan: this execution's state snapshot (the pointer) would be written back over the scan's.
     if (scanEffectivelyActive()) return
     Map pending = MIGRATION_RATINGS_PENDING.remove("${app.id}".toString()) as Map
     if (!pending) return
-    Map cache = new LinkedHashMap((state.migrationRatingCache ?: [:]) as Map)
+    Map cache = new LinkedHashMap(migrationRatingsStored())
     cache.putAll(pending)
-    if (cache.size() > MIGRATION_CACHE_MAX) {
-        List oldest = cache.entrySet().sort { ((it.value as Map).ratedAt ?: 0) as Long }.take(cache.size() - MIGRATION_CACHE_MAX)
-        oldest.each { cache.remove(it.key) }
-    }
-    state.migrationRatingCache = cache
+    commitMigrationRatings(cache)
 }
 
 // Every cached rating, with the piston list as it stands now. A rating taken
