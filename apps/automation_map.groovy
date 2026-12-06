@@ -79,7 +79,7 @@ import java.security.MessageDigest
 // otherwise show up as an app referencing every device on the hub, and the
 // release would do the same from the dev copy's point of view.
 @Field static final String APP_FAMILY = 'Automation Map'
-@Field static final String APP_VERSION = '2.4.58'
+@Field static final String APP_VERSION = '2.4.59'
 // Production-build profile (backlog item 16 / production_build_methodology.md
 // phase 2). BUILD_CHANNEL is substituted to 'production' by the generated
 // production candidate; every intentional Dev/production behaviour
@@ -13548,7 +13548,24 @@ String engineOfNode(Map n) {
 // the same rows the live path produces, through the same grouping, so there is
 // no second copy of that logic. Any failure returns null and the caller falls
 // back to the counts stored in this app.
+// The published list, kept in memory for HAI_PUBLIC_CACHE_MS (2.4.59, Gordon 6 Dec 2026). It changes only when a parity row
+// closes, and every coverage report fetched it again from GitHub. A failed fetch is kept for 10 minutes, so a GitHub
+// outage is not asked again on every report. In memory only: a code save or hub restart fetches it fresh.
+// Hub cost: at most one GitHub fetch per HAI_PUBLIC_CACHE_MS per app, in place of one per report; nothing written.
+@Field static final long HAI_PUBLIC_CACHE_MS = 6L * 60 * 60 * 1000
+@Field static final java.util.concurrent.ConcurrentHashMap HAI_PUBLIC_CACHE = new java.util.concurrent.ConcurrentHashMap()
+
 Map fetchHaiPublicCapabilities() {
+    String key = "${app.id}".toString()
+    Map hit = (Map) HAI_PUBLIC_CACHE.get(key)
+    long nowMs = now()
+    if (hit != null && nowMs - (hit.at as long) < (hit.value != null ? HAI_PUBLIC_CACHE_MS : 10L * 60 * 1000)) return (Map) hit.value
+    Map value = fetchHaiPublicCapabilitiesNow()
+    HAI_PUBLIC_CACHE.put(key, [at: nowMs, value: value])
+    return value
+}
+
+Map fetchHaiPublicCapabilitiesNow() {
     Map body = null
     try {
         httpGet([uri: HAI_PUBLIC_CAPABILITIES_URL, contentType: 'application/json',
