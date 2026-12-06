@@ -16,11 +16,11 @@
  * the License.
  *
  * GENERATED FILE - do not edit directly. Produced by the production-profile
- * builder from the annotated Dev source at commit 551c2e1ae15273e6e0ac8f42a94590101ea5796b; developer
+ * builder from the annotated Dev source at commit 05d8f76fc54692651f250ef02c734b14bb76b944; developer
  * comments and Dev-only build markers are not present in this file.
  *
  * Canonical annotated source:
- * https://github.com/GordonThelander/hubitat-automation-map/blob/551c2e1ae15273e6e0ac8f42a94590101ea5796b/apps/automation_map.groovy
+ * https://github.com/GordonThelander/hubitat-automation-map/blob/05d8f76fc54692651f250ef02c734b14bb76b944/apps/automation_map.groovy
  */
 import groovy.transform.Field
 import groovy.json.JsonOutput
@@ -36,7 +36,7 @@ import java.security.MessageDigest
 
 
 @Field static final String APP_FAMILY = 'Automation Map'
-@Field static final String APP_VERSION = '2.4.58'
+@Field static final String APP_VERSION = '2.4.59'
 
 
 
@@ -13505,7 +13505,24 @@ String engineOfNode(Map n) {
 
 
 
+
+
+
+
+@Field static final long HAI_PUBLIC_CACHE_MS = 6L * 60 * 60 * 1000
+@Field static final java.util.concurrent.ConcurrentHashMap HAI_PUBLIC_CACHE = new java.util.concurrent.ConcurrentHashMap()
+
 Map fetchHaiPublicCapabilities() {
+    String key = "${app.id}".toString()
+    Map hit = (Map) HAI_PUBLIC_CACHE.get(key)
+    long nowMs = now()
+    if (hit != null && nowMs - (hit.at as long) < (hit.value != null ? HAI_PUBLIC_CACHE_MS : 10L * 60 * 1000)) return (Map) hit.value
+    Map value = fetchHaiPublicCapabilitiesNow()
+    HAI_PUBLIC_CACHE.put(key, [at: nowMs, value: value])
+    return value
+}
+
+Map fetchHaiPublicCapabilitiesNow() {
     Map body = null
     try {
         httpGet([uri: HAI_PUBLIC_CAPABILITIES_URL, contentType: 'application/json',
