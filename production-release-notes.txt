@@ -1,3 +1,9 @@
+v2.4.59: Hubitat Automation Map (HAM) shows how your installed Hubitat apps, rules and devices connect in an interactive graph you can explore, search and export.
+
+Changes since v2.4.58:
+
+* On hubs without Hubitat Automation Intelligence (HAI), the coverage list is downloaded at most every 6 hours instead of on every report.
+
 v2.4.58: Hubitat Automation Map (HAM) shows how your installed Hubitat apps, rules and devices connect in an interactive graph you can explore, search and export.
 
 Changes since v2.4.56:
