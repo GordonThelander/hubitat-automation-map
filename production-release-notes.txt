@@ -1,3 +1,12 @@
+v2.4.61: Hubitat Automation Map (HAM) shows how your installed Hubitat apps, rules and devices connect in an interactive graph you can explore, search and export.
+
+Changes since v2.4.59:
+
+* Automation Map costs the hub much less. Its saved state is about a fifteenth of what it was, so every run loads and saves far less. What a scan learns about devices and hub variables, and the saved webCoRE migration ratings, now live in File Manager files instead of the app's state.
+* When Hubitat Automation Intelligence (HAI) changes its rules, the map reads only the file that changed, redraws only HAI's part of the map, and does not rewrite its saved map when the drawing comes out the same.
+* A HAI rule's flowchart now follows HAI's changes as its lines already did, instead of waiting for the next scan.
+* Refreshing one rule from the map answers straight away and saves the map a second later.
+
 v2.4.59: Hubitat Automation Map (HAM) shows how your installed Hubitat apps, rules and devices connect in an interactive graph you can explore, search and export.
 
 Changes since v2.4.58:
