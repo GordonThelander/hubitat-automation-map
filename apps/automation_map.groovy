@@ -79,7 +79,7 @@ import java.security.MessageDigest
 // otherwise show up as an app referencing every device on the hub, and the
 // release would do the same from the dev copy's point of view.
 @Field static final String APP_FAMILY = 'Automation Map'
-@Field static final String APP_VERSION = '2.4.61'
+@Field static final String APP_VERSION = '2.4.62'
 // Production-build profile (backlog item 16 / production_build_methodology.md
 // phase 2). BUILD_CHANNEL is substituted to 'production' by the generated
 // production candidate; every intentional Dev/production behaviour
@@ -18026,6 +18026,18 @@ String buildMapHtml() {
      hub's own trust. Regenerate both hashes if either version above is ever
      bumped - they are tied to these exact files, not the package version. -->
 <script src="https://unpkg.com/vis-network@10.1.1/standalone/umd/vis-network.min.js" integrity="sha384-hQiS3pHN272vQg3Yxv+h9eJDB+peejHT2uA031YxhWTxH7miNr5arcgJD2Ytx3uS" crossorigin="anonymous"></script>
+<script>
+// Second site for the graph library. A brief fetch failure at unpkg left the
+// whole map blank until a reload, so if vis did not arrive (fetch error or an
+// integrity mismatch both leave window.vis undefined) try jsDelivr, which
+// serves the same file: same bytes, so the same integrity hash. Written with
+// document.write so it is a parser-blocking script like the one above - the
+// offline check and the map's own script below wait for it rather than racing
+// it. The tag name is split so this script's own text does not close it.
+if (typeof window.vis === 'undefined') {
+  document.write('<scr' + 'ipt src="https://cdn.jsdelivr.net/npm/vis-network@10.1.1/standalone/umd/vis-network.min.js" integrity="sha384-hQiS3pHN272vQg3Yxv+h9eJDB+peejHT2uA031YxhWTxH7miNr5arcgJD2Ytx3uS" crossorigin="anonymous"></scr' + 'ipt>');
+}
+</script>
 <style>
   /* Device icons (light/door/water/etc, see styledNode). One glyph set at one
      weight, loaded directly as its own font-family rather than pulling in
@@ -20427,14 +20439,22 @@ function loadMermaid() {
   if (mermaidReady) return mermaidReady;
   mermaidReady = new Promise(function (resolve, reject) {
     var tag = document.createElement('script');
-    tag.src = 'https://cdn.jsdelivr.net/npm/mermaid@10.9.8/dist/mermaid.min.js';
-    tag.integrity = 'sha384-N3QqR/7q+xm3BGX+CBbNI8AUmRRqcsDzToy+0z1NLDI0QmTKW8zvwLvqulJgk3dP';
-    tag.crossOrigin = 'anonymous';
-    tag.onload = function () {
-      window.mermaid ? resolve() : reject(new Error('the flowchart library could not be loaded'));
+    // Two sites serving the same file (same bytes, so one integrity hash):
+    // jsDelivr first, then unpkg, so a brief failure at one site does not
+    // leave the flowchart unrenderable until a reload. Fails only when both do.
+    var sources = ['https://cdn.jsdelivr.net/npm/mermaid@10.9.8/dist/mermaid.min.js',
+                   'https://unpkg.com/mermaid@10.9.8/dist/mermaid.min.js'];
+    var tryNext = function (i) {
+      if (i >= sources.length) { reject(new Error('the flowchart library could not be loaded')); return; }
+      var tag = document.createElement('script');
+      tag.src = sources[i];
+      tag.integrity = 'sha384-N3QqR/7q+xm3BGX+CBbNI8AUmRRqcsDzToy+0z1NLDI0QmTKW8zvwLvqulJgk3dP';
+      tag.crossOrigin = 'anonymous';
+      tag.onload = function () { window.mermaid ? resolve() : tryNext(i + 1); };
+      tag.onerror = function () { tryNext(i + 1); };
+      document.head.appendChild(tag);
     };
-    tag.onerror = function () { reject(new Error('the flowchart library could not be loaded')); };
-    document.head.appendChild(tag);
+    tryNext(0);
   }).then(function () {
     // A bare top-level fontSize option does nothing on this pinned mermaid
     // build (10.9.8) - confirmed live, still measured 16px with it set. The
