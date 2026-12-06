@@ -32,6 +32,8 @@ long now() { return System.currentTimeMillis() }
 // The saved scan's File Manager file (2.4.34) is a hub boundary; state stands in for it here.
 Map graphData() { state.graph as Map }
 Map appInfoData() { (state.appInfo instanceof Map) ? (state.appInfo as Map) : [:] }
+// So is the device facts file (2.4.60): devFact() reads it, or the scan's copy in state; state stands in here.
+Object devFact(String key) { state[key] }
 ''' + fromApp + block + '''
 void setState(Map s) { state.clear(); state.putAll(s) }
 void setSettings(Map s) { settings.clear(); settings.putAll(s) }
