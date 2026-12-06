@@ -16,11 +16,11 @@
  * the License.
  *
  * GENERATED FILE - do not edit directly. Produced by the production-profile
- * builder from the annotated Dev source at commit 05d8f76fc54692651f250ef02c734b14bb76b944; developer
+ * builder from the annotated Dev source at commit f815bb40054170337a95222c3ac39e1ea5496341; developer
  * comments and Dev-only build markers are not present in this file.
  *
  * Canonical annotated source:
- * https://github.com/GordonThelander/hubitat-automation-map/blob/05d8f76fc54692651f250ef02c734b14bb76b944/apps/automation_map.groovy
+ * https://github.com/GordonThelander/hubitat-automation-map/blob/f815bb40054170337a95222c3ac39e1ea5496341/apps/automation_map.groovy
  */
 import groovy.transform.Field
 import groovy.json.JsonOutput
@@ -36,7 +36,7 @@ import java.security.MessageDigest
 
 
 @Field static final String APP_FAMILY = 'Automation Map'
-@Field static final String APP_VERSION = '2.4.59'
+@Field static final String APP_VERSION = '2.4.61'
 
 
 
@@ -1061,7 +1061,8 @@ void migrateGraphVersionIfNeeded() {
     
     
     
-    if (state.graph instanceof Map) {
+    
+    if (state.graph instanceof Map || (!scanEffectivelyActive() && deviceFactsNeedMigration())) {
         Long last = MIGRATION_SCHEDULED_AT.get(key)
         if (last == null || now() - last > 60000L) {
             MIGRATION_SCHEDULED_AT.put(key, now())
@@ -1076,9 +1077,10 @@ void migrateGraphVersionIfNeeded() {
 
 
 void migratePublishedScanJob() {
-    if (!(state.graph instanceof Map)) return
     
     if (scanEffectivelyActive()) return
+    migrateDeviceFactsJob()
+    if (!(state.graph instanceof Map)) return
     try {
         Long pointer = state.graphCommittedAtLocal != null ? (state.graphCommittedAtLocal as Long) : null
         if (pointer != null && publishedScanFileCommittedAt() == pointer) {
@@ -1192,16 +1194,191 @@ int appCountForDisplay() {
     return state.publishedAppCount as Integer
 }
 
-void commitPublishedScan(Map graph, Map appInfo, Long committedAt) {
+
+
+
+
+
+
+boolean commitPublishedScan(Map graph, Map appInfo, Long committedAt, boolean onlyIfChanged = false) {
+    String key = "${app.id}".toString()
+    Map held = PUBLISHED_SCAN.get(key)
+    if (onlyIfChanged && held && ((held.committedAt ?: 0) as Long) == ((state.graphCommittedAtLocal ?: 0) as Long) &&
+        held.graph == graph && held.appInfo == appInfo) return false
     String body = JsonOutput.toJson([committedAt: committedAt, schema: GRAPH_SCHEMA, graph: graph, appInfo: appInfo])
     uploadHubFile(publishedScanFileName(), body.getBytes('UTF-8'))
-    PUBLISHED_SCAN.put("${app.id}".toString(), [committedAt: committedAt, graph: graph, appInfo: appInfo])
-    PUBLISHED_SCAN_MISSING.remove("${app.id}".toString())
+    PUBLISHED_SCAN.put(key, [committedAt: committedAt, graph: graph, appInfo: appInfo])
+    PUBLISHED_SCAN_MISSING.remove(key)
     state.graphCommittedAtLocal = committedAt
     atomicState.graphCommittedAt = committedAt
     state.publishedAppCount = appInfo.size()
     if (state.containsKey('graph')) state.remove('graph')
     if (state.containsKey('appInfo')) state.remove('appInfo')
+    return true
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+@Field static final List<String> DEVICE_FACT_KEYS = ['deviceLabels', 'deviceRooms', 'deviceTypes', 'deviceParents',
+                                                    'deviceCapabilities', 'deviceDisabled', 'deviceDisabledChecked',
+                                                    'hubVariableInventory', 'hubVariableUsers']
+
+@Field static final ConcurrentHashMap<String, Map> DEVICE_FACTS = new ConcurrentHashMap<>()
+
+@Field static final ConcurrentHashMap<String, Long> DEVICE_FACTS_MISSING = new ConcurrentHashMap<>()
+
+String deviceFactsFileName() {
+    return "automation-map-${app.id}-devices.json".toString()
+}
+
+
+
+Map deviceFactsStored() {
+    String key = "${app.id}".toString()
+    Long pointer = (state.deviceFactsCommittedAt ?: 0) as Long
+    Map hit = DEVICE_FACTS.get(key)
+    if (hit && (((hit.committedAt ?: 0) as Long) >= pointer || hit.readFor == pointer)) return hit
+    if (DEVICE_FACTS_MISSING.get(key) == pointer) return hit
+    Map loaded = null
+    try {
+        byte[] bytes = downloadHubFile(deviceFactsFileName())
+        if (bytes) {
+            Object parsed = new groovy.json.JsonSlurper().parseText(new String(bytes, 'UTF-8'))
+            if (parsed instanceof Map && (parsed as Map).facts instanceof Map) {
+                loaded = [committedAt: (((parsed as Map).committedAt ?: 0) as Long), facts: (parsed as Map).facts as Map,
+                          readFor: pointer]
+            }
+        }
+    } catch (Exception e) {
+        if (diagOn()) log.info "${app.label}: no device facts file to read (${e.message})"
+    }
+    if (loaded) {
+        DEVICE_FACTS.put(key, loaded)
+        DEVICE_FACTS_MISSING.remove(key)
+        return loaded
+    }
+    DEVICE_FACTS_MISSING.put(key, pointer)
+    return hit
+}
+
+
+
+
+Object devFact(String key) {
+    if (state.containsKey(key)) {
+        boolean moved = state.deviceFactsCommittedAt != null || DEVICE_FACTS.containsKey("${app.id}".toString())
+        if (!moved || scanEffectivelyActive()) return state[key]
+    }
+    Map stored = deviceFactsStored()
+    if (stored == null) return state[key]
+    return ((stored.facts ?: [:]) as Map)[key]
+}
+
+
+Map deviceFactsFromState() {
+    Map out = [:]
+    DEVICE_FACT_KEYS.each { String k -> if (state.containsKey(k)) out[k] = state[k] }
+    return out
+}
+
+
+
+
+void commitDeviceFacts(Map changes) {
+    String key = "${app.id}".toString()
+    Map stored = deviceFactsStored()
+    Map facts = new LinkedHashMap(((stored?.facts ?: [:]) as Map))
+    facts.putAll(changes ?: [:])
+    Long committedAt = now()
+    String body = JsonOutput.toJson([committedAt: committedAt, facts: facts])
+    uploadHubFile(deviceFactsFileName(), body.getBytes('UTF-8'))
+    DEVICE_FACTS.put(key, [committedAt: committedAt, facts: facts])
+    DEVICE_FACTS_MISSING.remove(key)
+    state.deviceFactsCommittedAt = committedAt
+    atomicState.deviceFactsCommittedAt = committedAt
+    DEVICE_FACT_KEYS.each { String k -> if (state.containsKey(k)) state.remove(k) }
+}
+
+
+
+void setDevFacts(Map changes) {
+    if (!changes) return
+    if (scanEffectivelyActive()) {
+        changes.each { Object k, Object v -> state[k as String] = v }
+        return
+    }
+    commitDeviceFacts(changes)
+}
+
+
+
+
+
+
+
+void migrateDeviceFactsJob() {
+    if (scanEffectivelyActive()) return
+    try {
+        Map inState = deviceFactsFromState()
+        if (state.deviceFactsCommittedAt == null && atomicState.deviceFactsCommittedAt != null) {
+            state.deviceFactsCommittedAt = atomicState.deviceFactsCommittedAt
+        }
+        if (inState) {
+            if (state.deviceFactsCommittedAt != null && deviceFactsStored() != null) {
+                
+                DEVICE_FACT_KEYS.each { String k -> if (state.containsKey(k)) state.remove(k) }
+            } else {
+                commitDeviceFacts(inState)
+            }
+        }
+        
+        
+        if (state.haiFeed instanceof Map && (state.haiFeed as Map).containsKey('capabilities')) {
+            state.haiFeed = haiFeedSummary(state.haiFeed as Map)
+        }
+    } catch (Exception e) {
+        log.warn "${app.label}: the saved device facts could not be moved to their file yet, they stay where they are: ${e.message}"
+    }
+    
+    
+    try {
+        if (state.genTrace instanceof List && (state.genTrace as List).size() > GEN_TRACE_MAX) {
+            state.genTrace = (state.genTrace as List).takeRight(GEN_TRACE_MAX)
+        }
+        migrateMigrationRatings()
+    } catch (Exception e) {
+        log.warn "${app.label}: the saved piston ratings could not be moved to their file yet, they stay where they are: ${e.message}"
+    }
+}
+
+
+boolean deviceFactsNeedMigration() {
+    if (DEVICE_FACT_KEYS.any { String k -> state.containsKey(k) }) return true
+    if (state.haiFeed instanceof Map && (state.haiFeed as Map).containsKey('capabilities')) return true
+    if (state.containsKey('migrationRatingCache')) return true
+    if (state.genTrace instanceof List && (state.genTrace as List).size() > GEN_TRACE_MAX) return true
+    
+    return state.deviceFactsCommittedAt == null && DEVICE_FACTS.containsKey("${app.id}".toString())
 }
 
 
@@ -1244,7 +1421,7 @@ void selfHealGraphIfNeeded() {
     if (!(kept?.appInfo)) return
     log.warn "${app.label}: the saved map could not be read - rebuilding it from the last scan's results instead of requiring a fresh scan"
     if (diagOn()) log.info "${app.label}: self-heal rebuilding the graph - ${lockVsState()}"
-    state.hubVariableInventory = fetchHubVariableInventory()
+    setDevFacts([hubVariableInventory: fetchHubVariableInventory()])
     Map healedInfo = new LinkedHashMap(kept.appInfo as Map)
     
     Map graph = buildGraph(healedInfo)
@@ -1916,7 +2093,7 @@ String compatibilitySummary(Map graph) {
         s << "<b style='color:#c0392b'>${devUnreadable} ${devUnreadable == 1 ? 'device' : 'devices'} could not be read</b> and are missing from this map, along with any app only discoverable through them. "
     }
     int appCount = appCountForDisplay()
-    int deviceCount = (state.deviceLabels ?: [:]).size()
+    int deviceCount = (devFact('deviceLabels') ?: [:]).size()
     int nodeCount = (graph.nodes ?: []).size()
     int relationshipCount = (graph.edges ?: []).size()
     int inert = (state.appsInert ?: 0) as Integer
@@ -1926,7 +2103,7 @@ String compatibilitySummary(Map graph) {
     
     
     
-    Map hubVarInv = (state.hubVariableInventory ?: [:]) as Map
+    Map hubVarInv = (devFact('hubVariableInventory') ?: [:]) as Map
     String hubVarInvStatus = "${hubVarInv.status}"
     if (hubVarInvStatus == 'complete' || hubVarInvStatus == 'complete-with-gaps') {
         int hubVarCount = (hubVarInv.count ?: 0) as Integer
@@ -2224,7 +2401,10 @@ String publishRefusal(Integer enumerated, Integer held, Integer witnessed) {
 
 
 
-@Field static final int GEN_TRACE_MAX = 60
+
+
+
+@Field static final int GEN_TRACE_MAX = 15
 @Field static final ConcurrentHashMap<String, List> GEN_TRACE_MEMORY = new ConcurrentHashMap<>()
 
 void genTrace(String event, Map fields = [:], boolean durable = true) {
@@ -3697,6 +3877,8 @@ void finishScan(data = null) {
         
         
         
+        
+        haiStateFilesForget()
         Map fetchedFeed = new LinkedHashMap(fetchHaiFeed())
         fetchedFeed.remove('capabilities')
         
@@ -3814,6 +3996,10 @@ void finishScan(data = null) {
         
         
         Long graphCommittedAt = now()
+        
+        
+        
+        commitDeviceFacts(deviceFactsFromState())
         commitPublishedScan(graph, appInfo, graphCommittedAt)
         atomicState.graphVersion = GRAPH_SCHEMA
         state.graphVersion = GRAPH_SCHEMA  
@@ -3863,7 +4049,7 @@ void finishScan(data = null) {
 
         if (diagOn()) {
             log.info "${app.label}: scan complete in ${state.lastScanDurationSeconds}s - " +
-                     "${appInfo.size()} app(s), ${(state.deviceLabels as Map).size()} device(s)"
+                     "${appInfo.size()} app(s), ${((devFact('deviceLabels') ?: [:]) as Map).size()} device(s)"
             log.info "${app.label}: webCoRE decode - ${webcoreDecodeSummary()}"
         }
     }
@@ -7707,25 +7893,116 @@ void cacheMigrationRating(String appId, Map rating) {
 @Field static final ConcurrentHashMap<String, Map> MIGRATION_RATINGS_PENDING = new ConcurrentHashMap<>()
 
 
+
+
+
+
+
+@Field static final ConcurrentHashMap<String, Map> MIGRATION_RATINGS = new ConcurrentHashMap<>()
+
+@Field static final ConcurrentHashMap<String, Long> MIGRATION_RATINGS_MISSING = new ConcurrentHashMap<>()
+
+String migrationRatingsFileName() {
+    return "automation-map-${app.id}-ratings.json".toString()
+}
+
+
+
+
+
+Map migrationRatingsStored() {
+    String key = "${app.id}".toString()
+    if (state.migrationRatingCache instanceof Map && state.migrationRatingsCommittedAt == null
+            && !MIGRATION_RATINGS.containsKey(key)) {
+        return state.migrationRatingCache as Map
+    }
+    Long pointer = (state.migrationRatingsCommittedAt ?: 0) as Long
+    Map hit = MIGRATION_RATINGS.get(key)
+    if (hit && (((hit.committedAt ?: 0) as Long) >= pointer || hit.readFor == pointer)) return (hit.ratings ?: [:]) as Map
+    Map loaded = MIGRATION_RATINGS_MISSING.get(key) == pointer ? null : readMigrationRatingsFile(pointer)
+    if (loaded) return loaded.ratings as Map
+    return ((hit?.ratings ?: state.migrationRatingCache) ?: [:]) as Map
+}
+
+
+
+Map readMigrationRatingsFile(Long pointer) {
+    String key = "${app.id}".toString()
+    try {
+        byte[] bytes = downloadHubFile(migrationRatingsFileName())
+        if (bytes) {
+            Object parsed = new groovy.json.JsonSlurper().parseText(new String(bytes, 'UTF-8'))
+            if (parsed instanceof Map && (parsed as Map).ratings instanceof Map) {
+                Map loaded = [committedAt: (((parsed as Map).committedAt ?: 0) as Long),
+                              ratings: (parsed as Map).ratings as Map, readFor: pointer]
+                MIGRATION_RATINGS.put(key, loaded)
+                MIGRATION_RATINGS_MISSING.remove(key)
+                return loaded
+            }
+        }
+    } catch (Exception e) {
+        if (diagOn()) log.info "${app.label}: no ratings file to read (${e.message})"
+    }
+    MIGRATION_RATINGS_MISSING.put(key, pointer)
+    return null
+}
+
+
+
+
+void commitMigrationRatings(Map ratings) {
+    Map cache = new LinkedHashMap(ratings ?: [:])
+    if (cache.size() > MIGRATION_CACHE_MAX) {
+        List oldest = cache.entrySet().sort { ((it.value as Map).ratedAt ?: 0) as Long }.take(cache.size() - MIGRATION_CACHE_MAX)
+        oldest.each { cache.remove(it.key) }
+    }
+    Long committedAt = now()
+    uploadHubFile(migrationRatingsFileName(), JsonOutput.toJson([committedAt: committedAt, ratings: cache]).getBytes('UTF-8'))
+    String key = "${app.id}".toString()
+    MIGRATION_RATINGS.put(key, [committedAt: committedAt, ratings: cache])
+    MIGRATION_RATINGS_MISSING.remove(key)
+    state.migrationRatingsCommittedAt = committedAt
+    if (state.containsKey('migrationRatingCache')) state.remove('migrationRatingCache')
+}
+
+
+
+
+void migrateMigrationRatings() {
+    if (!state.containsKey('migrationRatingCache')) return
+    String key = "${app.id}".toString()
+    
+    boolean fileHeld = MIGRATION_RATINGS.containsKey(key) ||
+        readMigrationRatingsFile((state.migrationRatingsCommittedAt ?: 0) as Long) != null
+    if (fileHeld) {
+        state.remove('migrationRatingCache')
+        if (state.migrationRatingsCommittedAt == null) {
+            state.migrationRatingsCommittedAt = ((MIGRATION_RATINGS.get(key)?.committedAt ?: now()) as Long)
+        }
+    } else {
+        commitMigrationRatings((state.migrationRatingCache ?: [:]) as Map)
+    }
+}
+
+
+
 Map migrationRatingCacheView() {
-    Map cache = new LinkedHashMap((state.migrationRatingCache ?: [:]) as Map)
+    Map cache = new LinkedHashMap(migrationRatingsStored())
     Map pending = MIGRATION_RATINGS_PENDING.get("${app.id}".toString()) as Map
     if (pending) cache.putAll(pending)
     return cache
 }
+
+
 
 void flushMigrationRatingCache() {
     
     if (scanEffectivelyActive()) return
     Map pending = MIGRATION_RATINGS_PENDING.remove("${app.id}".toString()) as Map
     if (!pending) return
-    Map cache = new LinkedHashMap((state.migrationRatingCache ?: [:]) as Map)
+    Map cache = new LinkedHashMap(migrationRatingsStored())
     cache.putAll(pending)
-    if (cache.size() > MIGRATION_CACHE_MAX) {
-        List oldest = cache.entrySet().sort { ((it.value as Map).ratedAt ?: 0) as Long }.take(cache.size() - MIGRATION_CACHE_MAX)
-        oldest.each { cache.remove(it.key) }
-    }
-    state.migrationRatingCache = cache
+    commitMigrationRatings(cache)
 }
 
 
@@ -7825,7 +8102,7 @@ Map webcoreMigrationAssessmentResult(String rawAppId) {
         if (decoded.status == 'not-present') return [http: 200, body: [status: 'not-present']]
         if (decoded.status != 'complete' || !(decoded.document instanceof Map)) return [http: 422, body: [status: 'error', error: 'decode-failed']]
 
-        Map inventory = (((state.hubVariableInventory ?: [:]) as Map).variables ?: [:]) as Map
+        Map inventory = (((devFact('hubVariableInventory') ?: [:]) as Map).variables ?: [:]) as Map
         Map hubVariableTypes = [:]
         inventory.each { k, v -> hubVariableTypes[webcoreMigrationStr(k)] = normalizeHubVariableType((v instanceof Map) ? webcoreMigrationStr((v as Map).type) : null) }
         String parentId = webcoreMigrationStr((entry as Map).parent ?: '')
@@ -9678,7 +9955,7 @@ List buildVisualRuleBuilderFlow(Map st) {
     List edges = (graphDoc.edges ?: []) as List
     if (!nodes) return []
 
-    Map deviceLabels = (state.deviceLabels ?: [:]) as Map
+    Map deviceLabels = (devFact('deviceLabels') ?: [:]) as Map
     Map nodesById = [:]
     nodes.each { n -> if (n instanceof Map) nodesById["${(n as Map).id}"] = n as Map }
 
@@ -11455,7 +11732,7 @@ List variableConstructsFor(Object raw) {
     if (!(raw instanceof Map)) return []
     Map rv = raw as Map
     Set<String> out = new LinkedHashSet<String>()
-    Map inventory = (((state.hubVariableInventory ?: [:]) as Map).variables ?: [:]) as Map
+    Map inventory = (((devFact('hubVariableInventory') ?: [:]) as Map).variables ?: [:]) as Map
     Set<String> hubTypes = new LinkedHashSet<String>()
     ((rv.variableReferences ?: []) as List).each { Object r ->
         if (!(r instanceof Map)) return
@@ -13315,8 +13592,9 @@ Map hamDecodeDetail() {
 
 
 List hamDecodeDisabledDevices() {
-    if (state.deviceDisabledChecked != true || !(state.deviceDisabled instanceof List)) return null
-    List ids = ((state.deviceDisabled as List).collect { "${it}".toString() }).unique()
+    Object disabledList = devFact('deviceDisabled')
+    if (devFact('deviceDisabledChecked') != true || !(disabledList instanceof List)) return null
+    List ids = ((disabledList as List).collect { "${it}".toString() }).unique()
     return ids.sort { String a, String b ->
         boolean an = a.isLong(), bn = b.isLong()
         if (an && bn) return (a as Long) <=> (b as Long)
@@ -13332,7 +13610,7 @@ List hamDecodeDisabledDevices() {
 
 
 Map hamDecodeHubVariableTypes() {
-    Map inv = (state.hubVariableInventory ?: [:]) as Map
+    Map inv = (devFact('hubVariableInventory') ?: [:]) as Map
     if (inv.status != 'complete') return [:]
     Map out = [:]
     ((inv.variables ?: [:]) as Map).each { Object k, Object v ->
@@ -14292,11 +14570,15 @@ Map fetchHaiFeed() {
 
 @Field static final ConcurrentHashMap<String, Map> HAI_FEED_RULES = new ConcurrentHashMap<>()
 
+
+
+
 Map haiFeedSummary(Map feed) {
     Map summary = new LinkedHashMap(feed ?: [:])
     summary.remove('nodes')
     summary.remove('edges')
     summary.remove('flows')
+    summary.remove('capabilities')
     return summary
 }
 
@@ -14331,8 +14613,11 @@ void haiApplyStateWord(Map node, String status, boolean disabled) {
     }
 }
 
+
+
+
 void mergeHaiFeed(Map feed, Map<String, Map> nodes, List<Map> edges, Map flows, Set<String> seen,
-                  Map labels, Set disabledDevices) {
+                  Map labels, Set disabledDevices, Set keptFlows = null) {
     if ("${feed?.state}" != 'OK') return
     Set<String> feedRuleIds = new LinkedHashSet<String>()
     ((feed.nodes ?: []) as List).each { Object raw ->
@@ -14437,17 +14722,26 @@ void mergeHaiFeed(Map feed, Map<String, Map> nodes, List<Map> edges, Map flows, 
     
     ((feed.flows ?: [:]) as Map).each { Object rawId, Object rawSteps ->
         String id = "${rawId ?: ''}".trim()
-        if (!id || !nodes[id] || flows.containsKey(id)) return
+        if (!id || !nodes[id] || (flows.containsKey(id) && !(keptFlows?.contains(id)))) return
         if (!(rawSteps instanceof List) || !((rawSteps as List))) return
         flows[id] = (rawSteps as List).findAll { it instanceof Map }
     }
 }
 
+
 Map buildGraph(Map appInfoIn = null) {
-    Map labels = (state.deviceLabels ?: [:]) as Map
-    Map deviceCaps = (state.deviceCapabilities ?: [:]) as Map
-    Map deviceTypes = (state.deviceTypes ?: [:]) as Map
-    Set disabledDevices = (state.deviceDisabled ?: []) as Set
+    return buildGraphParts(appInfoIn).graph as Map
+}
+
+
+
+
+
+Map buildGraphParts(Map appInfoIn = null) {
+    Map labels = (devFact('deviceLabels') ?: [:]) as Map
+    Map deviceCaps = (devFact('deviceCapabilities') ?: [:]) as Map
+    Map deviceTypes = (devFact('deviceTypes') ?: [:]) as Map
+    Set disabledDevices = (devFact('deviceDisabled') ?: []) as Set
     Map iconOverrides = (state.deviceIconOverrides ?: [:]) as Map
     Map iconNotes = (state.deviceIconNotes ?: [:]) as Map
     Map appInfo = appInfoIn != null ? appInfoIn : appInfoData()
@@ -14462,11 +14756,13 @@ Map buildGraph(Map appInfoIn = null) {
     
     Set<String> seen = new LinkedHashSet<>()
     Map flows = [:]
+    
+    Set<String> keptFlows = new LinkedHashSet<String>()
     Map nameCache = [:]
     
     Map priorFlows = scanEffectivelyActive() ? [:] : (((graphData() ?: [:]) as Map).flows as Map ?: [:])
 
-    Map hubVarInventory = (state.hubVariableInventory ?: [:]) as Map
+    Map hubVarInventory = (devFact('hubVariableInventory') ?: [:]) as Map
     Map hubVarInventoryVars = (hubVarInventory.variables ?: [:]) as Map
 
     
@@ -14590,7 +14886,7 @@ Map buildGraph(Map appInfoIn = null) {
         }
     }
     int hubVarConnectorCount = 0
-    Map hubVarUsersState = (state.hubVariableUsers ?: [:]) as Map
+    Map hubVarUsersState = (devFact('hubVariableUsers') ?: [:]) as Map
     boolean hubVarUsersKnown = hubVarUsersState.status == 'complete'
     Map hubVarUsers = (hubVarUsersState.users ?: [:]) as Map
     Set haiParentAppIds = appInfo.findAll { Object id, Object raw ->
@@ -14841,7 +15137,10 @@ Map buildGraph(Map appInfoIn = null) {
             }
             flows[appNodeId] = resolvedFlow
         }
-        else if (priorFlows[appNodeId]) flows[appNodeId] = priorFlows[appNodeId]
+        else if (priorFlows[appNodeId]) {
+            flows[appNodeId] = priorFlows[appNodeId]
+            keptFlows << appNodeId
+        }
 
         roles.each { String devId, devRoles ->
             String devNodeId = "d${devId}"
@@ -15220,7 +15519,7 @@ Map buildGraph(Map appInfoIn = null) {
     
     
     
-    buildHasComponentEdges(nodes.keySet(), (state.deviceParents ?: [:]) as Map).each { Map hc ->
+    buildHasComponentEdges(nodes.keySet(), (devFact('deviceParents') ?: [:]) as Map).each { Map hc ->
         String key = "${hc.from}|${hc.to}|${hc.kind}"
         if (seen.contains(key)) return
         seen << key
@@ -15407,11 +15706,43 @@ Map buildGraph(Map appInfoIn = null) {
         }
     }
 
+    Map base = [nodes: nodes, edges: edges, flows: flows, seen: seen, keptFlows: keptFlows, labels: labels,
+                disabledDevices: disabledDevices, ruleVariables: ruleVariables, appInfo: appInfo,
+                hubVarUsersKnown: hubVarUsersKnown, hubVarUsers: hubVarUsers, haiParentAppIds: haiParentAppIds,
+                hubVarInventoryVars: hubVarInventoryVars, unresolvedHubVarReferences: unresolvedHubVarReferences,
+                webcoreVariableDecodeIssues: webcoreVariableDecodeIssues,
+                webcoreDeviceRelationshipIssues: webcoreDeviceRelationshipIssues, hubVarConnectorCount: hubVarConnectorCount]
     
     
-    mergeHaiFeed(haiFeedForGraph(), nodes, edges, flows, seen, labels, disabledDevices)
+    Map kept = graphBaseCopy(base)
+    return [graph: graphTail(base), base: kept]
+}
+
+
+
+
+
+
+Map graphTail(Map base) {
+    Map<String, Map> nodes = base.nodes as Map<String, Map>
+    List<Map> edges = base.edges as List<Map>
+    Map flows = base.flows as Map
+    Set<String> seen = base.seen as Set<String>
+    Map labels = base.labels as Map
+    Set disabledDevices = base.disabledDevices as Set
+    Set keptFlows = base.keptFlows as Set
+    Map ruleVariables = base.ruleVariables as Map
+    Map appInfo = base.appInfo as Map
+    boolean hubVarUsersKnown = base.hubVarUsersKnown == true
+    Map hubVarUsers = base.hubVarUsers as Map
+    Set haiParentAppIds = base.haiParentAppIds as Set
+    Map hubVarInventoryVars = base.hubVarInventoryVars as Map
+
     
-    haiOtherChannelFeeds(nodes).each { Map other -> mergeHaiFeed(other, nodes, edges, flows, seen, labels, disabledDevices) }
+    
+    mergeHaiFeed(haiFeedForGraph(), nodes, edges, flows, seen, labels, disabledDevices, keptFlows)
+    
+    haiOtherChannelFeeds(nodes).each { Map other -> mergeHaiFeed(other, nodes, edges, flows, seen, labels, disabledDevices, keptFlows) }
 
     
     
@@ -15441,10 +15772,10 @@ Map buildGraph(Map appInfoIn = null) {
     
     
     return [schema: GRAPH_SCHEMA, nodes: nodes.values().toList(), edges: edges, flows: flows,
-            hubVariableUnresolvedReferences: unresolvedHubVarReferences,
-            webcoreVariableDecodeIssues: webcoreVariableDecodeIssues,
-            webcoreDeviceRelationshipIssues: webcoreDeviceRelationshipIssues,
-            hubVariableConnectorCount: hubVarConnectorCount,
+            hubVariableUnresolvedReferences: base.unresolvedHubVarReferences,
+            webcoreVariableDecodeIssues: base.webcoreVariableDecodeIssues,
+            webcoreDeviceRelationshipIssues: base.webcoreDeviceRelationshipIssues,
+            hubVariableConnectorCount: base.hubVarConnectorCount,
             hubVariableReconciliation: hubVarReconciliation,
             
             
@@ -15468,11 +15799,79 @@ void rebuildStoredGraph() {
 }
 
 
+
+
+
 void rebuildStoredGraphFrom(Map appInfo) {
-    Map graph = buildGraph(appInfo)
+    Map parts = buildGraphParts(appInfo)
+    Long committedAt = now()
     
     
-    commitPublishedScan(graph, appInfo, now())
+    boolean written = commitPublishedScan(parts.graph as Map, appInfo, committedAt, true)
+    Long pointer = written ? committedAt : ((state.graphCommittedAtLocal ?: 0) as Long)
+    GRAPH_BASE.put("${app.id}".toString(), [base: parts.base, forCommit: pointer])
+    if (!written) return
+    atomicState.graphVersion = GRAPH_SCHEMA
+    state.graphVersion = GRAPH_SCHEMA
+}
+
+
+
+
+
+
+
+
+
+
+
+
+@Field static final ConcurrentHashMap<String, Map> GRAPH_BASE = new ConcurrentHashMap<>()
+
+
+
+
+Map graphBaseCopy(Map base) {
+    Map nodes = new LinkedHashMap()
+    ((base.nodes ?: [:]) as Map).each { Object id, Object n -> nodes[id] = (n instanceof Map) ? new LinkedHashMap(n as Map) : n }
+    Map out = new LinkedHashMap(base)
+    out.nodes = nodes
+    out.edges = new ArrayList((base.edges ?: []) as List)
+    out.flows = new LinkedHashMap((base.flows ?: [:]) as Map)
+    out.seen = new LinkedHashSet((base.seen ?: []) as Set)
+    return out
+}
+
+
+
+
+
+
+
+
+
+
+@Field static final ConcurrentHashMap<String, Map> HELD_PUBLISH = new ConcurrentHashMap<>()
+
+void holdPublishedScan(Map graph, Map appInfo, Map base) {
+    String key = "${app.id}".toString()
+    Long committedAt = now()
+    Map held = [committedAt: committedAt, graph: graph, appInfo: appInfo]
+    PUBLISHED_SCAN.put(key, held)
+    HELD_PUBLISH.put(key, held)
+    GRAPH_BASE.put(key, [base: base, forCommit: committedAt])
+    runIn(1, 'commitHeldPublishedScan', [overwrite: true])
+}
+
+
+void commitHeldPublishedScan() {
+    String key = "${app.id}".toString()
+    Map held = HELD_PUBLISH.remove(key)
+    if (!held) return
+    
+    if (scanEffectivelyActive()) return
+    if (((held.committedAt ?: 0) as Long) <= ((state.graphCommittedAtLocal ?: 0) as Long)) return
+    commitPublishedScan(held.graph as Map, held.appInfo as Map, held.committedAt as Long)
     atomicState.graphVersion = GRAPH_SCHEMA
     state.graphVersion = GRAPH_SCHEMA
 }
@@ -16070,7 +16469,7 @@ List hubRoomList() {
     
     
     
-    Map deviceRooms = (state.deviceRooms ?: [:]) as Map
+    Map deviceRooms = (devFact('deviceRooms') ?: [:]) as Map
     Set seen = [] as Set
     deviceRooms.each { Object k, Object v ->
         String name = v == null ? '' : "${v}".trim()
@@ -16157,14 +16556,17 @@ Map roomPlanApplyMoves(Map moves) {
     
     
     if (after.ok) {
-        Map rooms = (state.deviceRooms ?: [:]) as Map
+        
+        Map rooms = new LinkedHashMap((devFact('deviceRooms') ?: [:]) as Map)
         Map nameById = tree.roomNames as Map
         intended.each { Object devId, Object wantRoom ->
             String key = devId.toString()
             if (mismatched.contains(key)) return
             rooms[key] = wantRoom ? (nameById[wantRoom.toString()] ?: '').toString() : ''
         }
-        state.deviceRooms = rooms
+        
+        
+        setDevFacts([deviceRooms: rooms])
     }
 
     timings.compareMs = now() - tCompare
@@ -16416,9 +16818,9 @@ Map roomPlanDeleteRoom(String roomId, List deviceIds = []) {
     
     List freed = (deviceIds ?: []).collect { "${it}".toString() }
     if (freed) {
-        Map rooms = (state.deviceRooms ?: [:]) as Map
+        Map rooms = new LinkedHashMap((devFact('deviceRooms') ?: [:]) as Map)
         freed.each { String devId -> rooms[devId] = '' }
-        state.deviceRooms = rooms
+        setDevFacts([deviceRooms: rooms])
     }
     return [ok: true, id: roomId, freed: freed.size()]
 }
@@ -16453,7 +16855,7 @@ String roomPlanJson(String message) {
         
         Map labels = snap.deviceLabel as Map
         deviceRooms.each { Object devId, Object roomName ->
-            if (!((state.deviceRooms ?: [:]) as Map).containsKey("${devId}")) {
+            if (!((devFact('deviceRooms') ?: [:]) as Map).containsKey("${devId}")) {
                 hubOnlyDevices << [id: "${devId}", name: "${labels["${devId}"] ?: "Device ${devId}"}",
                                    room: "${roomName}"]
             }
@@ -16592,10 +16994,10 @@ Map iconOverridesSaveMapping() {
 }
 
 String iconOverridesJson() {
-    Map labels = (state.deviceLabels ?: [:]) as Map
-    Map rooms = (state.deviceRooms ?: [:]) as Map
-    Map caps = (state.deviceCapabilities ?: [:]) as Map
-    Map types = (state.deviceTypes ?: [:]) as Map
+    Map labels = (devFact('deviceLabels') ?: [:]) as Map
+    Map rooms = (devFact('deviceRooms') ?: [:]) as Map
+    Map caps = (devFact('deviceCapabilities') ?: [:]) as Map
+    Map types = (devFact('deviceTypes') ?: [:]) as Map
     Map overrides = (state.deviceIconOverrides ?: [:]) as Map
     Map notes = (state.deviceIconNotes ?: [:]) as Map
 
@@ -16644,9 +17046,18 @@ String iconOverridesJson() {
 
 
 
-Map refreshDeviceFacts(Set<String> deviceIds) {
+
+
+
+
+Map refreshDeviceFacts(Set<String> deviceIds, Map learnedLabels = [:]) {
     Map out = [checked: deviceIds.size(), changed: [], error: null]
-    if (!deviceIds) return out
+    if (!deviceIds) {
+        Map known = (devFact('deviceLabels') ?: [:]) as Map
+        Map add = ((learnedLabels ?: [:]) as Map).findAll { Object k, Object v -> !known.containsKey(k) }
+        if (add) setDevFacts([deviceLabels: new LinkedHashMap(known) + add])
+        return out
+    }
     Map bulk = fetchDeviceListBulk()
     if (bulk.error) {
         out.error = "${bulk.error}"
@@ -16656,10 +17067,14 @@ Map refreshDeviceFacts(Set<String> deviceIds) {
     Map allTypes = (bulk.types ?: [:]) as Map
     Set<String> allDisabled = new LinkedHashSet<String>(((bulk.disabledDevices ?: []) as List).collect { "${it}".toString() })
 
-    Map labels = new LinkedHashMap((state.deviceLabels ?: [:]) as Map)
-    Map types = new LinkedHashMap((state.deviceTypes ?: [:]) as Map)
-    Set<String> disabled = new LinkedHashSet<String>(((state.deviceDisabled ?: []) as List).collect { "${it}".toString() })
+    Map labels = new LinkedHashMap((devFact('deviceLabels') ?: [:]) as Map)
+    Map types = new LinkedHashMap((devFact('deviceTypes') ?: [:]) as Map)
+    Set<String> disabled = new LinkedHashSet<String>(((devFact('deviceDisabled') ?: []) as List).collect { "${it}".toString() })
     List changed = []
+    boolean learned = false
+    ((learnedLabels ?: [:]) as Map).each { Object k, Object v ->
+        if (!labels.containsKey(k)) { labels[k] = v; learned = true }
+    }
 
     deviceIds.each { String devId ->
         if (allLabels.containsKey(devId) && labels[devId] != allLabels[devId]) {
@@ -16678,9 +17093,8 @@ Map refreshDeviceFacts(Set<String> deviceIds) {
         }
     }
 
-    state.deviceLabels = labels
-    state.deviceTypes = types
-    state.deviceDisabled = disabled.toList()
+    
+    if (changed || learned) setDevFacts([deviceLabels: labels, deviceTypes: types, deviceDisabled: disabled.toList()])
     out.changed = changed
     return out
 }
@@ -16751,7 +17165,9 @@ Map rescanMapping() {
         }
         Map deviceFacts = refreshDeviceFacts(scope)
 
-        Map labels = (state.deviceLabels ?: [:]) as Map
+        
+        Map knownLabels = (devFact('deviceLabels') ?: [:]) as Map
+        Map labels = new LinkedHashMap(knownLabels)
         String hubTimeZone = hubTimeZoneId()
         List refreshed = []
         List failed = []
@@ -16773,16 +17189,23 @@ Map rescanMapping() {
             ((((appInfo[appId] ?: [:]) as Map).roles ?: [:]) as Map).keySet().each { after << "${it}".toString() }
         }
         after.removeAll(scope)
+        Map learned = labels.findAll { Object k, Object v -> !knownLabels.containsKey(k) }
         if (after) {
-            Map extra = refreshDeviceFacts(after)
+            Map extra = refreshDeviceFacts(after, learned)
             deviceFacts = [checked: (deviceFacts.checked as Integer) + (extra.checked as Integer),
                            changed: (deviceFacts.changed as List) + (extra.changed as List),
                            error: deviceFacts.error ?: extra.error]
+        } else if (learned) {
+            refreshDeviceFacts([] as Set<String>, learned)
         }
 
+        
+        
+        
         Map slice = [:]
         if (refreshed) {
-            rebuildStoredGraphFrom(appInfo)
+            Map parts = buildGraphParts(appInfo)
+            holdPublishedScan(parts.graph as Map, appInfo, parts.base as Map)
             slice = rescanSlice(refreshed)
         }
         return render(status: 200, contentType: 'application/json',
@@ -16881,12 +17304,15 @@ void ensureHaiAssessSubscription(boolean force = false) {
 
 
 
+
 List<Map> haiOtherChannelFeeds(Map<String, Map> nodes) {
     List<String> own = haiFeedNames(HAI_STATE_FILE)
     List<String> others = [HAI_STATE_FILE, HAI_STATE_FILE.replace('.json', '-dev.json')].findAll { !own.contains(it) }
     List<Map> out = []
     others.each { String name ->
-        Map fetched = httpFetch("${LOOPBACK_BASE}/local/${name}".toString(), HAI_FEED_TIMEOUT_SEC, [contentType: 'application/json'])
+        
+        
+        Map fetched = haiStateFileFetch(name)
         if (!fetched.ok || !(fetched.data instanceof Map)) return
         Map feed = fetched.data as Map
         if ("${feed.contract ?: ''}".trim() != HAI_FEED_CONTRACT || feed.error) return
@@ -16912,6 +17338,41 @@ List<Map> haiOtherChannelFeeds(Map<String, Map> nodes) {
     return out
 }
 
+
+
+
+
+
+
+@Field static final ConcurrentHashMap<String, Map> HAI_STATE_FILES = new ConcurrentHashMap<>()
+@Field static final long HAI_STATE_FILE_MAX_AGE_MS = 600000L
+
+
+
+Map haiStateFileFetch(String name) {
+    String key = "${app.id}:${name}".toString()
+    Map hit = HAI_STATE_FILES.get(key)
+    String seen = HAI_FEED_SEEN_HASH.get(key)
+    if (hit && now() - ((hit.at ?: 0) as Long) < HAI_STATE_FILE_MAX_AGE_MS && (!seen || seen == hit.contentHash)) {
+        return hit.fetched as Map
+    }
+    Map fetched = httpFetch("${LOOPBACK_BASE}/local/${name}".toString(), HAI_FEED_TIMEOUT_SEC, [contentType: 'application/json'])
+    if (fetched.ok && fetched.data instanceof Map) {
+        String hash = "${(fetched.data as Map).contentHash ?: ''}".toString()
+        HAI_STATE_FILES.put(key, [at: now(), contentHash: hash, fetched: fetched])
+        
+        if (hash) HAI_FEED_SEEN_HASH.put(key, hash)
+    } else {
+        HAI_STATE_FILES.remove(key)
+    }
+    return fetched
+}
+
+void haiStateFilesForget() {
+    String prefix = "${app.id}:".toString()
+    HAI_STATE_FILES.keySet().findAll { String k -> k.startsWith(prefix) }.each { HAI_STATE_FILES.remove(it) }
+}
+
 void haiFeedChangedHandler(evt) {
     Object parsed = null
     try { parsed = new groovy.json.JsonSlurper().parseText("${evt?.value ?: ''}") } catch (Exception ex) { return }
@@ -16926,17 +17387,48 @@ void haiFeedChangedHandler(evt) {
     String key = "${app.id}:${file}".toString()
     if (hash && HAI_FEED_SEEN_HASH.get(key) == hash) return
     if (hash) HAI_FEED_SEEN_HASH.put(key, hash)
+    
+    HAI_FEED_PENDING.put("${app.id}|${file}".toString(), true)
     runIn(HAI_FEED_REFRESH_DELAY_SEC, 'haiFeedRefresh', [overwrite: true])
 }
 
 
+
+@Field static final ConcurrentHashMap<String, Boolean> HAI_FEED_PENDING = new ConcurrentHashMap<>()
+
+
 @Field static final ConcurrentHashMap<String, String> HAI_FEED_SEEN_HASH = new ConcurrentHashMap<>()
+
+
+
+
+
+
+
+
+
 
 void haiFeedRefresh() {
     if (scanEffectivelyActive()) return
+    migrateDeviceFactsJob()
     Map appInfo = appInfoData()
     if (!appInfo || !graphData()) return
+    String key = "${app.id}".toString()
+    String prefix = "${key}|".toString()
+    List<String> pendingKeys = HAI_FEED_PENDING.keySet().findAll { String k -> k.startsWith(prefix) } as List<String>
+    pendingKeys.each { HAI_FEED_PENDING.remove(it) }
+    List<String> changedFiles = pendingKeys.collect { String k -> k.substring(prefix.length()) }
+    Map kept0 = HAI_FEED_RULES.get(key) as Map
+    
+    
+    boolean ownChanged = !changedFiles || kept0 == null || "${kept0.state}" != 'OK' ||
+                         haiFeedNames(HAI_STATE_FILE).any { String n -> changedFiles.contains(n) }
+    if (!ownChanged) {
+        haiRedrawFromFeeds(kept0, appInfo)
+        return
+    }
     Map fresh = new LinkedHashMap(fetchHaiFeed())
+    fresh.remove('capabilities')
     state.haiFeed = haiFeedSummary(fresh)
     
     
@@ -16944,10 +17436,31 @@ void haiFeedRefresh() {
         log.warn "${app.label}: HAI's rules changed but its feed could not be read, so the map was not redrawn: ${fresh.error}"
         return
     }
-    fresh.remove('capabilities')
-    HAI_FEED_RULES.put("${app.id}".toString(), fresh)
-    rebuildStoredGraphFrom(appInfo)
-    if (diagOn()) log.info "${app.label}: HAI's rules redrawn from its feed (${((fresh.nodes ?: []) as List).size()} node(s), ${((fresh.edges ?: []) as List).size()} edge(s))"
+    HAI_FEED_RULES.put(key, fresh)
+    haiRedrawFromFeeds(fresh, appInfo)
+}
+
+
+
+void haiRedrawFromFeeds(Map fresh, Map appInfo) {
+    String key = "${app.id}".toString()
+    Map kept = GRAPH_BASE.get(key)
+    Long pointer = (state.graphCommittedAtLocal ?: 0) as Long
+    String how = 'in full'
+    if (kept && kept.forCommit == pointer && kept.base instanceof Map) {
+        Map base = kept.base as Map
+        Map graph = graphTail(graphBaseCopy(base))
+        Long committedAt = now()
+        boolean written = commitPublishedScan(graph, base.appInfo as Map, committedAt, true)
+        if (written) {
+            GRAPH_BASE.put(key, [base: base, forCommit: committedAt])
+            state.graphVersion = GRAPH_SCHEMA
+        }
+        how = written ? "HAI's part only" : 'HAI part unchanged, not written'
+    } else {
+        rebuildStoredGraphFrom(appInfo)
+    }
+    if (diagOn()) log.info "${app.label}: HAI's rules redrawn from its feed, ${how} (${((fresh.nodes ?: []) as List).size()} node(s), ${((fresh.edges ?: []) as List).size()} edge(s))"
 }
 
 
@@ -17063,7 +17576,9 @@ void haiAssessFinishPending(boolean ok, String reason, Integer apps) {
 void haiAssessRescan(String rid, List ids) {
     Long started = now()
     Map appInfo = new LinkedHashMap(appInfoData())
-    Map labels = (state.deviceLabels ?: [:]) as Map
+    
+    Map knownLabels = (devFact('deviceLabels') ?: [:]) as Map
+    Map labels = new LinkedHashMap(knownLabels)
     Set<String> scope = new LinkedHashSet<String>()
     String hubTimeZone = hubTimeZoneId()
     List refreshed = []
@@ -17088,7 +17603,7 @@ void haiAssessRescan(String rid, List ids) {
         return
     }
     
-    Map deviceFacts = refreshDeviceFacts(scope)
+    Map deviceFacts = refreshDeviceFacts(scope, labels.findAll { Object k, Object v -> !knownLabels.containsKey(k) })
     
     if (scanEffectivelyActive()) {
         haiAssessReply(rid, [ok: false, reason: 'scanRunning',
@@ -17243,7 +17758,7 @@ String scanStatusJson(boolean forceRunning = false) {
         total: progTotal,
         queued: queued,
         apps: appCountForDisplay(),
-        devices: (state.deviceLabels ?: [:]).size(),
+        devices: (devFact('deviceLabels') ?: [:]).size(),
         error: state.scanError,
         compatOk: state.compatOk,
         compatDetail: state.compatDetail,
@@ -17405,7 +17920,7 @@ String buildMapHtml() {
     
     
     
-    Map hubVarInventoryMeta = (state.hubVariableInventory ?: [:]) as Map
+    Map hubVarInventoryMeta = (devFact('hubVariableInventory') ?: [:]) as Map
     Map scanMeta = [
         exportSchemaVersion: 14,
         
