@@ -26,6 +26,9 @@ Map httpFetch(String uri, int timeoutSec, Map extraOpts = [:]) {
     return binding.getVariable('onFetch').call(url)
 }
 long now() { return System.nanoTime() / 1000000L }
+// The device facts file (2.4.60) is a File Manager boundary like the network; state stands in for it here.
+Object devFact(String key) { state[key] }
+void setDevFacts(Map changes) { state.putAll(changes) }
 void httpPost(Map args, Closure c) {
     binding.getVariable('requests') << ['POST', "\${args.path}"]
     binding.getVariable('posts') << args
