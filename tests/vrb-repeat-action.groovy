@@ -5,7 +5,8 @@ int passed = 0  // a failed assert stops the run with exit 1, so reaching the en
 String source = new File('apps/automation_map.groovy').getText('UTF-8')
 def AppSource = new GroovyClassLoader(this.class.classLoader).parseClass(new File('tests/support/AppSource.groovy'))
 String fns = AppSource.functions(source, ['buildVisualRuleBuilderFlow', 'prettyMethod', 'vrbGraphDeviceRoles', 'addRole'])
-def script = new GroovyShell(new Binding([state: [deviceLabels: ['11': 'Hall Motion', '12': 'Landing Motion', '13': 'Hall Light']]])).parse(fns + '\n')
+// The device facts file (2.4.60) is a File Manager boundary; state stands in for it here.
+def script = new GroovyShell(new Binding([state: [deviceLabels: ['11': 'Hall Motion', '12': 'Landing Motion', '13': 'Hall Light']]])).parse(fns + '\nObject devFact(String key) { state[key] }\n')
 
 Map graph = [version: 1, nodes: [
     [id: 'trigger-1', kind: 'trigger', type: 'motion', config: [motionSensors: [11], motionEvent: 'Motion becomes active']],
