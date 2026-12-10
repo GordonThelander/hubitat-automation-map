@@ -79,7 +79,7 @@ import java.security.MessageDigest
 // otherwise show up as an app referencing every device on the hub, and the
 // release would do the same from the dev copy's point of view.
 @Field static final String APP_FAMILY = 'Automation Map'
-@Field static final String APP_VERSION = '2.4.62'
+@Field static final String APP_VERSION = '2.4.63'
 // Production-build profile (backlog item 16 / production_build_methodology.md
 // phase 2). BUILD_CHANNEL is substituted to 'production' by the generated
 // production candidate; every intentional Dev/production behaviour
@@ -175,7 +175,8 @@ boolean isDevBuild() {
 // cronZone, read from the statusJson scheduledJobs the apps phase already fetches.
 // Bumped 30->31 (2.4.56): a production map beside Dev HAI alone draws Dev HAI's rules from its feed, where it
 // drew them as bare apps, so such a hub's saved map is out of date until it is scanned again.
-@Field static final String GRAPH_SCHEMA = '31'
+// Bumped 31->32 (2.4.63): a paused Visual Rule Builder 2.0 rule is marked paused, where it drew as running.
+@Field static final String GRAPH_SCHEMA = '32'
 
 // Gates the watermark's Dec 20-25 swap to the Christmas tree image
 // (see hubWatermark below) - the only thing showSanta() controls now.
@@ -4957,12 +4958,14 @@ Map processAppRelationships(String appId, Map data, Map labels, Map appTypeNames
             // debugging an automation that cannot fire.
             boolean paused = false
             (data.appState ?: []).each { e ->
-                if (e instanceof Map && e.name == 'paused' && e.value == true) paused = true
+                // Rule Machine names it 'paused'; Visual Rule Builder 2.0 names it 'rulePaused' (read from a
+                // VRB2 rule's statusJson on the Dev hub, 10 Dec 2026). Same response, no extra call.
+                if (e instanceof Map && (e.name == 'paused' || e.name == 'rulePaused') && e.value == true) paused = true
             }
             // Kept as two distinct signals, not just one collapsed boolean
             // (item 18): installedApp.disabled is a universal, hub-level flag
-            // for any app type; paused is Rule Machine's own appState and
-            // only ever true for a rule that actually has that concept. Both
+            // for any app type; paused is the rule engine's own appState
+            // (Rule Machine and VRB2) and only ever true for a rule that has that concept. Both
             // are already independently and reliably readable here - nothing
             // about them is genuinely ambiguous once they are not merged.
             out.disabled = (installedApp?.disabled == true)
