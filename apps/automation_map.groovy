@@ -18241,10 +18241,9 @@ if (typeof window.vis === 'undefined') {
   .cb-button-label { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .cb-arrow { flex:none; color:#cfd8dc; font-size:12px; }
   .cb-is-open .cb-arrow { transform:rotate(180deg); }
-  /* Right-aligned and wider than the closed button, not left:0/right:0 - the
-     150px control truncated every real app/device name to a few characters.
-     #controls is pinned to the right edge of the screen, so the popup grows
-     leftward off the button's right edge rather than off-screen. */
+  /* As wide as its own button (at least 260px), aligned to it (2.4.66): a 480px
+     popup hung 127px left of the control over the map and covered Show All and
+     Fit Map. The button now spans the controls rail, so names still fit. */
   /* z-index:9000, not 50 - panels' own z-index (panelTopZ in the JS below)
      starts at 30 and increments by 1 on every single panel open, with no
      ceiling, so across a long session it climbs past whatever fixed number
