@@ -16,11 +16,11 @@
  * the License.
  *
  * GENERATED FILE - do not edit directly. Produced by the production-profile
- * builder from the annotated Dev source at commit f815bb40054170337a95222c3ac39e1ea5496341; developer
+ * builder from the annotated Dev source at commit 63d085d470e433ca7801966479bc23b00cf0ccb6; developer
  * comments and Dev-only build markers are not present in this file.
  *
  * Canonical annotated source:
- * https://github.com/GordonThelander/hubitat-automation-map/blob/f815bb40054170337a95222c3ac39e1ea5496341/apps/automation_map.groovy
+ * https://github.com/GordonThelander/hubitat-automation-map/blob/63d085d470e433ca7801966479bc23b00cf0ccb6/apps/automation_map.groovy
  */
 import groovy.transform.Field
 import groovy.json.JsonOutput
@@ -36,7 +36,7 @@ import java.security.MessageDigest
 
 
 @Field static final String APP_FAMILY = 'Automation Map'
-@Field static final String APP_VERSION = '2.4.61'
+@Field static final String APP_VERSION = '2.4.66'
 
 
 
@@ -132,7 +132,8 @@ boolean isDevBuild() {
 
 
 
-@Field static final String GRAPH_SCHEMA = '31'
+
+@Field static final String GRAPH_SCHEMA = '32'
 
 
 
@@ -818,14 +819,15 @@ Map main() {
                 
                 boolean graphStale = graphIsStale() && !scanActive && !scanProgressIsLive()
                 if (!scanActive && !graphStale && graphData()) {
+                    String mapUrl = "${getLocalURL('automation-map.html')}&scan=${state.scanHeartbeat ?: 0}".toString()
                     paragraph '''<style type="text/css">
 a.hrefElem[href*="automation-map.html"] { background:#81BC00 !important; border-color:#5c8500 !important; }
 a.hrefElem[href*="automation-map.html"], a.hrefElem[href*="automation-map.html"] span { color:#121214 !important; }
-</style>'''
+</style>''' + mapFocusRedirectScript(mapUrl)
                     href(
                         name: 'mapLink', title: 'View Automation Map',
                         description: 'Open the relationship graph',
-                        url: "${getLocalURL('automation-map.html')}&scan=${state.scanHeartbeat ?: 0}",
+                        url: mapUrl,
                         style: 'embedded', state: 'complete', required: false,
                    )
                 }
@@ -875,8 +877,8 @@ a.hrefElem[href*="automation-map.html"], a.hrefElem[href*="automation-map.html"]
                         
                         
                         String durationSuffix = state.lastScanDurationSeconds != null ?
-                            " (${state.lastScanDurationSeconds}s)" : ''
-                        progress = "Last scan : <span style='color:#2e7d32'>${when}</span>${durationSuffix}"
+                            " (took ${state.lastScanDurationSeconds} s)" : ''
+                        progress = "Last scan: <span style='color:#2e7d32'>${when}</span>${durationSuffix}"
                     }
                     
                     
@@ -2097,7 +2099,7 @@ String compatibilitySummary(Map graph) {
     int nodeCount = (graph.nodes ?: []).size()
     int relationshipCount = (graph.edges ?: []).size()
     int inert = (state.appsInert ?: 0) as Integer
-    s << "<b>Your map contains:</b> ${appCount} apps, ${deviceCount} devices, ${nodeCount} nodes"
+    s << "<b>Your map contains:</b> ${appCount} apps, ${deviceCount} devices, ${nodeCount} items in all"
 
     
     
@@ -2109,14 +2111,14 @@ String compatibilitySummary(Map graph) {
         int hubVarCount = (hubVarInv.count ?: 0) as Integer
         int hubVarConnCount = (state.hubVariableConnectorCount ?: 0) as Integer
         String variableLabel = hubVarCount == 1 ? 'Hub Variable' : 'Hub Variables'
-        String connectorLabel = hubVarConnCount == 1 ? '1 with a connector' : "${hubVarConnCount} with connectors"
+        String connectorLabel = hubVarConnCount == 1 ? '1 also shown as a device (a connector)' : "${hubVarConnCount} also shown as devices (connectors)"
         s << " and ${hubVarCount} ${variableLabel} (${connectorLabel})"
     }
     s << ", resulting in ${relationshipCount} relationships"
-    if (inert > 0) s << ", including ${inert} freestanding apps"
+    if (inert > 0) s << ", including ${inert} apps that stand alone, linked to nothing"
     s << "."
     String haiNote = haiParentInstalled() ? '' : ' (not installed)'
-    s << "<br><span style='opacity:0.75'>Flow decoding supports Rule Machine 5.1, Visual Rule Builder 2.0, Experimental HAI Rule Engine${haiNote}, webCoRE pistons, Notifier as well as hub and local variables.</span>"
+    s << "<br><span style='opacity:0.75'>Flow diagrams are drawn for Rule Machine 5.1, Visual Rule Builder 2.0, Experimental HAI Rule Engine${haiNote}, webCoRE pistons, Notifier as well as hub and local variables.</span>"
     s << haiCoverageSummary(graph)
     return s.toString()
 }
@@ -4914,7 +4916,9 @@ Map processAppRelationships(String appId, Map data, Map labels, Map appTypeNames
             
             boolean paused = false
             (data.appState ?: []).each { e ->
-                if (e instanceof Map && e.name == 'paused' && e.value == true) paused = true
+                
+                
+                if (e instanceof Map && (e.name == 'paused' || e.name == 'rulePaused') && e.value == true) paused = true
             }
             
             
@@ -11004,7 +11008,7 @@ Map haiContainerFacts(Map data, String label) {
     (entries as List).each { Object e ->
         if (e instanceof Map && "${(e as Map).name}" == 'rt') { rtSeen = true; rtRaw = (e as Map).value }
     }
-    if (!rtSeen) return [checked: false, reason: 'its state holds no rt entry']
+    if (!rtSeen) return [checked: false, reason: 'it holds no rule']
     
     
     if (rtRaw instanceof String) {
@@ -16318,6 +16322,25 @@ String getCloudURL(String fileName) {
 
 
 
+
+
+
+String mapFocusRedirectScript(String mapUrl) {
+    return """<script type="text/javascript">
+(function () {
+  var id = null;
+  (location.hash || '').replace('#', '').split('&').forEach(function (p) { if (p.indexOf('focus=') === 0) id = p.substring(6); });
+  if (!id) return;
+  try { id = decodeURIComponent(id); } catch (e) { return; }
+  location.replace(${JsonOutput.toJson(mapUrl)} + '&focus=' + encodeURIComponent(id));
+})();
+</script>""".toString()
+}
+
+
+
+
+
 mappings {
     path('/automation-map.html') { action: [ GET: 'renderMapMapping' ] }
     path('/scan') { action: [ GET: 'scanMapping' ] }
@@ -17983,6 +18006,18 @@ String buildMapHtml() {
      hub's own trust. Regenerate both hashes if either version above is ever
      bumped - they are tied to these exact files, not the package version. -->
 <script src="https://unpkg.com/vis-network@10.1.1/standalone/umd/vis-network.min.js" integrity="sha384-hQiS3pHN272vQg3Yxv+h9eJDB+peejHT2uA031YxhWTxH7miNr5arcgJD2Ytx3uS" crossorigin="anonymous"></script>
+<script>
+// Second site for the graph library. A brief fetch failure at unpkg left the
+// whole map blank until a reload, so if vis did not arrive (fetch error or an
+// integrity mismatch both leave window.vis undefined) try jsDelivr, which
+// serves the same file: same bytes, so the same integrity hash. Written with
+// document.write so it is a parser-blocking script like the one above - the
+// offline check and the map's own script below wait for it rather than racing
+// it. The tag name is split so this script's own text does not close it.
+if (typeof window.vis === 'undefined') {
+  document.write('<scr' + 'ipt src="https://cdn.jsdelivr.net/npm/vis-network@10.1.1/standalone/umd/vis-network.min.js" integrity="sha384-hQiS3pHN272vQg3Yxv+h9eJDB+peejHT2uA031YxhWTxH7miNr5arcgJD2Ytx3uS" crossorigin="anonymous"></scr' + 'ipt>');
+}
+</script>
 <style>
   /* Device icons (light/door/water/etc, see styledNode). One glyph set at one
      weight, loaded directly as its own font-family rather than pulling in
@@ -18052,7 +18087,7 @@ String buildMapHtml() {
   /* 14px, matching #legendPanel's own explicit base - Gordon flagged the
      compact and full legend reading at two different sizes live. Both are
      now anchored to the same value rather than each picking its own. */
-  #legend { position:absolute; top:55px; left:10px; z-index:8500; background:rgba(0,0,0,0.55); padding:10px 14px; border-radius:14px; font-size:14px; width:var(--leftColWidth); box-sizing:border-box; max-height:calc(100vh - 70px); overflow-y:auto; }
+  #legend { position:absolute; top:55px; left:10px; z-index:19; background:rgba(0,0,0,0.55); padding:10px 14px; border-radius:14px; font-size:14px; width:var(--leftColWidth); box-sizing:border-box; max-height:calc(100vh - 70px); overflow-y:auto; }
   /* z-index:9000, not 10 - the .cb-popup fix (z-index:9000 on the popup
      itself) turned out not to be the real fix. CSS stacking is
      hierarchical: a child's z-index only wins WITHIN its own ancestor's
@@ -18163,10 +18198,9 @@ String buildMapHtml() {
   .cb-button-label { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .cb-arrow { flex:none; color:#cfd8dc; font-size:12px; }
   .cb-is-open .cb-arrow { transform:rotate(180deg); }
-  /* Right-aligned and wider than the closed button, not left:0/right:0 - the
-     150px control truncated every real app/device name to a few characters.
-     #controls is pinned to the right edge of the screen, so the popup grows
-     leftward off the button's right edge rather than off-screen. */
+  /* As wide as its own button (at least 260px), aligned to it (2.4.66): a 480px
+     popup hung 127px left of the control over the map and covered Show All and
+     Fit Map. The button now spans the controls rail, so names still fit. */
   /* z-index:9000, not 50 - panels' own z-index (panelTopZ in the JS below)
      starts at 30 and increments by 1 on every single panel open, with no
      ceiling, so across a long session it climbs past whatever fixed number
@@ -18176,7 +18210,7 @@ String buildMapHtml() {
      interactive UI - nothing should ever legitimately need to sit above
      it, so this is set far enough past any realistic panelTopZ value that
      it does not need recalculating against that counter as it grows. */
-  .cb-popup { position:absolute; z-index:9000; right:0; width:480px; top:calc(100% + 2px); background:#041b23; border:1px solid #1e5878; border-radius:12px; box-shadow:0 6px 22px rgba(0,0,0,0.45); overflow:hidden; }
+  .cb-popup { position:absolute; z-index:9000; right:0; width:100%; min-width:260px; box-sizing:border-box; top:calc(100% + 2px); background:#041b23; border:1px solid #1e5878; border-radius:12px; box-shadow:0 6px 22px rgba(0,0,0,0.45); overflow:hidden; }
   /* The dedicated search field - first row of the popup, auto-focused on
      open, visually its own zone (bottom border) above the options list. */
   .cb-search { display:block; width:100%; box-sizing:border-box; padding:6px 8px; font:inherit; border:0; border-bottom:1px solid #1e5878; background:#0d3446; color:#eee; }
@@ -18218,7 +18252,7 @@ String buildMapHtml() {
   #nodeMenu a:hover, #nodeMenu button:hover, #nodeMenu a:focus, #nodeMenu button:focus {
               background:rgba(255,255,255,0.10); outline:none; }
   #nodeMenu .nodeMenuNote { padding:7px 12px; color:#9fb6bf; font-size:12px; }
-  #hubTip { position:fixed; left:50%; bottom:26px; transform:translateX(-50%); z-index:70;
+  #hubTip { position:fixed; left:50%; bottom:26px; transform:translateX(-50%); z-index:19;
             width:min(92vw,430px); max-height:70vh; overflow:auto; box-sizing:border-box;
             background:rgba(4,20,27,0.98); border:1px solid rgba(255,255,255,0.16); border-radius:8px;
             box-shadow:0 8px 32px rgba(0,0,0,0.6); padding:16px 18px 14px 18px; font-size:13px; color:#e8f3f6; }
@@ -18345,7 +18379,7 @@ String buildMapHtml() {
      set width to exactly the space free before the control rail and the
      panel still rendered 32px into it, right up against border-box's
      absence rather than any error in the free-space arithmetic itself. */
-  .modernPanel { position:absolute; top:100px; left:10px; z-index:20; background:rgba(4,20,27,0.96); padding:0 16px 12px 16px; border-radius:6px;
+  .modernPanel { position:absolute; top:100px; left:10px; z-index:20; background:rgb(4,20,27); padding:0 16px 12px 16px; border-radius:6px;
                  box-sizing:border-box; font-size:13px;
                  display:none; flex-direction:column; box-shadow:0 4px 24px rgba(0,0,0,0.5); }
   /* Large by design, matching Gordon's own live-annotated "use the full
@@ -18398,6 +18432,7 @@ String buildMapHtml() {
      its own intrinsic size. Scroll it inside the panel rather than letting it
      set the panel's width, which is what the cap above exists to prevent. */
   #flowChart { overflow-x:auto; }
+  #flowChart .node foreignObject div { text-align:left !important; }
   /* Zoomed in, the chart is wider than the panel on purpose. The panel body
      scrolls it instead, so the sideways scrollbar stays at the panel's edge. */
   #flow.flowZoomed #flowChart { overflow-x:visible; }
@@ -18498,7 +18533,8 @@ String buildMapHtml() {
   #decodeCoverageCard .dcCaution { color:#d9a441; }
   #decodeCoverageCard .dcPartial { font-weight:700; margin:4px 0; }
   /* Migration assessment card (v2.3.1): collapsed to a header and two ratings, expands on click. */
-  /* Above every panel (panelTopZ climbs from 20), below the legend (8500) and the control rail (9000). */
+  /* Above every panel (panelTopZ climbs from 20), below the control rail (9000). The legend sits under the panels (19,
+     2.4.65): a panel is what the person just opened, the legend is always there. */
   #migrationCard { position:absolute; top:12px; left:50%; transform:translateX(-50%); z-index:8000; width:340px; max-width:calc(100vw - 32px); max-height:calc(100vh - 40px); overflow-y:auto; border-radius:10px; border:2px solid #c2185b; background:rgba(4,20,27,0.96); box-shadow:0 4px 18px rgba(0,0,0,0.45); box-sizing:border-box; font-size:14px; }
   #migrationCard .maBody li { margin:2px 0; }
   #migrationCard .maScale { display:grid; grid-template-columns:auto 1fr; gap:4px 8px; align-items:center; font-size:0.85em; }
@@ -18860,29 +18896,14 @@ String buildMapHtml() {
   <div class="legend-row"><span class="swatch sw-square" style="background:#6d6a5f"></span>App paused or disabled - label ends "(Paused)" or "(Disabled)"</div>
   <div class="legend-row"><span class="swatch sw-square sw-inert"></span>App with no device or rule relationship - its label says why</div>
   <div class="legend-row"><span class="swatch sw-square sw-unreadable"></span>Could not be read during the scan - rescan to retry</div>
-  <div class="legend-row"><span class="swatch sw-dot" style="background:#5f7d8c"></span>Device - icon by type (light, door, sensor...), grey with no app focused. Wrong? Device icons panel.</div>
+  <div class="legend-row"><span class="swatch sw-dot" style="background:#5f7d8c"></span>Device - icon by type (light, door, sensor...), grey with no app focused. If an icon is wrong, change it in the Device icons panel.</div>
   <div class="legend-row"><span class="swatch sw-dot" style="background:#5f7d8c"></span>Device disabled on the hub - same colour and icon as any device, label ends "(Disabled)"</div>
   <div class="legend-row"><span class="swatch sw-diamond" style="background:#cfd8dc"></span>External system - declared, not detected</div>
   <div class="legend-row"><span class="swatch sw-triangle" style="color:#4fb3a9"></span>Hub Variable - shared state a rule writes or reads</div>
   <div class="legend-row"><span class="swatch sw-triangle-down" style="color:#7986cb"></span>Local Variable - belongs to one rule only</div>
-  <div class="legend-row"><span class="swatch sw-triangle-down" style="color:#7986cb; opacity:0.55"></span>Local Variable, dashed - declared but no proven decoded reference in this rule</div>
+  <div class="legend-row"><span class="swatch sw-triangle-down" style="color:#7986cb; opacity:0.55"></span>Local Variable, dashed - declared but not used anywhere in this rule</div>
   <div class="note" style="margin:2px 0 6px 0">Focus an app and each device instead takes the colour of its role below, shown as both a line and the dot the device itself becomes.</div>
-  <div class="legend-row"><span class="swatch sw-dot" style="background:#9b59b6"></span><span class="line" style="border-color:#9b59b6"></span>Trigger - app listens to this device</div>
-  <div class="legend-row"><span class="swatch sw-dot" style="background:#16a085"></span><span class="line" style="border-color:#16a085"></span>Constraint - condition / required expression</div>
-  <div class="legend-row"><span class="swatch sw-dot" style="background:#3d7ea6"></span><span class="line" style="border-color:#3d7ea6"></span>Monitor - app reads this device's state</div>
-  <div class="legend-row"><span class="swatch sw-dot" style="background:#7fae42"></span><span class="line" style="border-color:#7fae42"></span>Action - app can command this device</div>
-  <div class="legend-row"><span class="swatch sw-dot" style="background:#c98b6b"></span><span class="line" style="border-color:#c98b6b; border-top-style:dotted"></span>Exposed - published to an external system</div>
-  <div class="legend-row"><span class="swatch sw-dot" style="background:#8090a0"></span><span class="line" style="border-color:#8090a0; border-top-style:dashed"></span>Owns - app created this device</div>
-  <div class="legend-row"><span class="swatch sw-dot" style="background:#5c6bc0"></span><span class="line" style="border-color:#5c6bc0"></span>Has component - device-owned component of a parent device (e.g. Shelly, Bond, a Matter bridge)</div>
-  <div class="legend-row"><span class="line" style="border-color:#999"></span>Connector - a Hub Variable and its connector device hold the same value</div>
-  <div class="legend-row"><span class="line" style="border-color:#4fb3a9"></span>Write - rule sets a Hub or Local Variable's value</div>
-  <div class="legend-row"><span class="line" style="border-color:#8fd6cc"></span>Read - rule uses a Hub or Local Variable in its decoded logic</div>
-  <div class="legend-row"><span class="line" style="border-color:#d9534f"></span>Runs - rule runs another rule's actions</div>
-  <div class="legend-row"><span class="line" style="border-color:#d9534f; border-top-style:dashed"></span>Cancel timed actions - rule cancels another rule's pending Wait/Delay</div>
-  <div class="legend-row"><span class="line" style="border-color:#d9534f; border-top-style:dotted"></span>Private Boolean - rule sets another rule's Private Boolean</div>
-  <div class="legend-row"><span class="line ln-pat ln-dashdot" style="color:#d9534f"></span>Pause / resume - rule pauses or resumes another rule (focus the rule to see which)</div>
-  <div class="legend-row"><span class="line ln-pat ln-thick" style="border-color:#cfd8dc; background:repeating-linear-gradient(to right,#cfd8dc 0 6px,transparent 6px 9px)"></span>Depends on - needed all the time</div>
-  <div class="legend-row"><span class="line ln-pat" style="background:repeating-linear-gradient(to right,#cfd8dc 0 2px,transparent 2px 7px)"></span>Depends on - needed only to set up, manage or find devices</div>
+  <div id="legendFullEdges"></div>
   <div class="note">Arrows follow the flow: triggers and constraints point into the app, actions and owned devices point out of it.</div>
   <div class="note">Focus one app to colour its devices by role. A device holding two roles in one app gets two edges, and is coloured by the more significant one.</div>
 </div></div>
@@ -18931,7 +18952,7 @@ String buildMapHtml() {
     <div class="toolRailRow"><button id="roomPlanBtn" type="button" title="Arrange rooms and drag devices between them, then apply the batch">Room Manager</button><button id="exportBtn" type="button" title="Download the whole map as JSON, for an AI or other tool to read">AI Friendly Export</button></div>
     <button id="migrationReportBtn" type="button" title="Rate every webCoRE piston for Rule Machine and Visual Rule Builder">webCoRE Migration Assessment</button>
     <button id="rmCoverageBtn" type="button" title="Check every Rule Machine rule on this hub against what the HAI rule engine can do">HAI RM5 Coverage</button>
-    <button id="releaseActivityBtn" type="button" style="background:#81BC00; color:#121214; border-color:#5c8500;" title="Preview Hubitat release activity from Community Utilities">Hubitat Release Activity</button>
+    <button id="releaseActivityBtn" type="button" title="Preview Hubitat release activity from Community Utilities">Hubitat Release Activity</button>
     <button id="communityUtilitiesBtn" type="button" style="background:#81BC00; color:#121214; border-color:#5c8500;" title="Open the Hubitat Community Utilities site in a new tab">Community Utilities &#8599;</button>
     <button id="exitMapBtn" type="button" title="Return to this app's settings screen">Exit Map</button>
   </div>
@@ -19052,6 +19073,12 @@ const LEGEND_EDGE_ROWS = [
 // directly and every group row vanished, whole-hub view included. Edges are
 // fine read live - the edge styling map explicitly keeps kind/crit in its
 // output object.
+// The full legend's relationship rows are the same rows the compact legend picks from (2.4.65 stranger pass: the two had
+// drifted apart, so the compact one was not a subset of the full one). Filled once, at load.
+(function () {
+  const el = document.getElementById('legendFullEdges');
+  if (el) el.innerHTML = LEGEND_EDGE_ROWS.map(function (r) { return '<div class="legend-row">' + r.html + '</div>'; }).join('');
+})();
 function updateCompactLegend(nodeList) {
   const el = document.getElementById('legendCompactBody');
   if (!el) return;
@@ -20031,10 +20058,20 @@ settle(true);
 // this one programmatic call - without it, opening the map would silently
 // push a second, identical history entry right after the page's own base
 // entry, so the first Back press after opening would appear to do nothing.
+// HAI's "See the flow" (2.4.64): opened with focus=<node id> in its address (by
+// way of the settings page, mapFocusRedirectScript), the map opens on that node
+// with its panel, in place of the whole-map redraw below - one rebuild, not two
+// back to back. An id this map does not hold (a rule added since the last scan,
+// a mistyped link) opens the whole map as usual. Once only: Back afterwards
+// returns to the whole map through the ordinary history entries.
+const LINKED_FOCUS = (function () {
+  try { return new URLSearchParams(location.search).get('focus') || null; } catch (e) { return null; }
+})();
 network.once('stabilizationIterationsDone', function () {
   setTimeout(function () {
     // A focus picked before the first settle finished is kept, not reset.
     if (currentFocus()) return;
+    if (LINKED_FOCUS && focusNode(LINKED_FOCUS)) return;
     poppingHistory = true;
     exitToWholeMap();
     poppingHistory = false;
@@ -20384,14 +20421,22 @@ function loadMermaid() {
   if (mermaidReady) return mermaidReady;
   mermaidReady = new Promise(function (resolve, reject) {
     var tag = document.createElement('script');
-    tag.src = 'https://cdn.jsdelivr.net/npm/mermaid@10.9.8/dist/mermaid.min.js';
-    tag.integrity = 'sha384-N3QqR/7q+xm3BGX+CBbNI8AUmRRqcsDzToy+0z1NLDI0QmTKW8zvwLvqulJgk3dP';
-    tag.crossOrigin = 'anonymous';
-    tag.onload = function () {
-      window.mermaid ? resolve() : reject(new Error('the flowchart library could not be loaded'));
+    // Two sites serving the same file (same bytes, so one integrity hash):
+    // jsDelivr first, then unpkg, so a brief failure at one site does not
+    // leave the flowchart unrenderable until a reload. Fails only when both do.
+    var sources = ['https://cdn.jsdelivr.net/npm/mermaid@10.9.8/dist/mermaid.min.js',
+                   'https://unpkg.com/mermaid@10.9.8/dist/mermaid.min.js'];
+    var tryNext = function (i) {
+      if (i >= sources.length) { reject(new Error('the flowchart library could not be loaded')); return; }
+      var tag = document.createElement('script');
+      tag.src = sources[i];
+      tag.integrity = 'sha384-N3QqR/7q+xm3BGX+CBbNI8AUmRRqcsDzToy+0z1NLDI0QmTKW8zvwLvqulJgk3dP';
+      tag.crossOrigin = 'anonymous';
+      tag.onload = function () { window.mermaid ? resolve() : tryNext(i + 1); };
+      tag.onerror = function () { tryNext(i + 1); };
+      document.head.appendChild(tag);
     };
-    tag.onerror = function () { reject(new Error('the flowchart library could not be loaded')); };
-    document.head.appendChild(tag);
+    tryNext(0);
   }).then(function () {
     // A bare top-level fontSize option does nothing on this pinned mermaid
     // build (10.9.8) - confirmed live, still measured 16px with it set. The
@@ -20401,7 +20446,9 @@ function loadMermaid() {
     // node text (mermaid's own 16px default) was the dominant reason the
     // panel ran large. 12px then read as too small against the 375px panel, so
     // 14px is the settled middle: still under mermaid's default, still legible.
-    mermaid.initialize({ startOnLoad: false, theme: 'dark', flowchart: { useMaxWidth: false }, themeVariables: { fontSize: '14px' } });
+    // The page's own typeface and left-aligned lines (HAM stranger pass, 16 Dec 2026): mermaid's default font differed from
+    // every other word on the page, and its centred labels made each bullet line start at a different place.
+    mermaid.initialize({ startOnLoad: false, theme: 'dark', flowchart: { useMaxWidth: false, htmlLabels: true, rankSpacing: 18, nodeSpacing: 24 }, themeVariables: { fontSize: '14px', fontFamily: 'Mulish, ui-sans-serif, system-ui, sans-serif' } });
   });
   return mermaidReady;
 }
@@ -20483,7 +20530,10 @@ function mermaidFor(steps) {
   }
   function nodeText(s) {
     let t = wrap(mermaidEscape(s.label), 46);
-    if (s.devices && s.devices.length) {
+    // The device line only when the step's own words do not already name every device ("Off: Silent Mode" over
+    // "Silent Mode" said it twice, HAM stranger pass, 16 Dec 2026).
+    const named = s.devices && s.devices.every(function (d) { return String(s.label).indexOf(String(d)) >= 0; });
+    if (s.devices && s.devices.length && !named) {
       t += '<br/><i>' + wrap(mermaidEscape(deviceSummary(s.devices)), 46) + '</i>';
     }
     return t;
@@ -20513,7 +20563,7 @@ function mermaidFor(steps) {
       }
       // Diamonds grow in BOTH dimensions with their text, so they are wrapped
       // harder than boxes to stop one long condition dominating the diagram.
-      const id = emit('diamond', wrap(mermaidEscape(s.cond || s.label), 30), 'cond');
+      const id = emit('hex', wrap(mermaidEscape(s.cond || s.label), 30), 'cond');
       connect(id);
       if (s.ctrl === 'if') stack.push({ branchTails: [], pendingFalse: [] });
       if (stack.length) stack[stack.length - 1].pendingFalse = [{ id: id, label: 'no' }];
@@ -20629,17 +20679,9 @@ function sizeModernPanel(panel) {
   const controlsRect = controlsEl ? controlsEl.getBoundingClientRect() : null;
   const gap = 14;
   const left = 10;
-  // Classic-mode #flow is the one panel that opens with the legend still
-  // visible beside it (syncLegendVisibility), so status-bar-only positioning
-  // put it directly on top of the legend - same left:10px corner, same
-  // area, legend simply painted underneath. Give it the legend's actual
-  // bottom edge too (rect stays accurate even mid-transition, since
-  // visibility:hidden still lays the legend out) so it opens below the
-  // legend instead of over it, whatever the legend's current content height.
-  const legendEl = document.getElementById('legend');
-  const isFlowClassic = panel === flowPanel && !panel.classList.contains('modernPanelLarge');
-  const legendBottom = (isFlowClassic && legendEl) ? legendEl.getBoundingClientRect().bottom : 0;
-  const top = Math.max(statusRect ? statusRect.bottom : 45, legendBottom) + gap;
+  // 2.4.65 (Gordon, 16 Dec 2026): the flow panel opens just under the status bar, over the legend, which now sits
+  // beneath every panel. Below the legend it lost a third of the screen, and a long rule did not fit.
+  const top = (statusRect ? statusRect.bottom : 45) + gap;
   panel.style.left = left + 'px';
   panel.style.top = top + 'px';
   // A large panel keeps a fixed height: it is a full-area workspace and should
@@ -21307,8 +21349,8 @@ function showFlow(appId) {
   // A rule from another engine is not decoded here: that engine publishes its
   // own steps, so the sentence must not claim this app read them off the hub.
   setFlowSub(node && node.engine === 'HAI'
-    ? 'Steps as Hubitat Automation Intelligence publishes them for this rule. A reading aid: the rule page itself remains the authority.'
-    : 'Decoded execution order, reconstructed from the internal state of the app. A reading aid: the app page itself remains the authority.', false);
+    ? 'A picture of this rule, from what Hubitat Automation Intelligence publishes. The rule page itself is the authority.'
+    : 'A picture of this app, worked out from its settings. The app page itself is the authority.', false);
   renderEngineLink(node);
   flowChart.innerHTML = '';
   const id = 'mmd' + Date.now();
@@ -22491,7 +22533,8 @@ function mrRenderPistons() {
         JSON.stringify((r.body.hai || {}).blockers || [])).toLowerCase().indexOf(text) !== -1);
   });
   let h = '<p class="sub">Every webCoRE piston on this hub, rated for three engines from one equivalence table. The HAI-1 column rates each webCoRE construct against what HAI-1 publishes it can do, held to the capability statuses it publishes now; where HAI-1 does something a different way, the reason says how. It is Automation Map reading the capabilities HAI-1 publishes, not something measured here. The level is an effort estimate of how directly a piston maps. A behaviour difference that only causes an extra run is a warning when the piston only uses fixed-value commands, and rework otherwise. Automatic conversion potential means every part of the piston is one that automated conversion tooling has been proven to handle. Automation Map does not convert pistons itself. Use the arrow beside a piston name to see why it is rated as it is.</p>';
-  if (!pistons.length) return h + '<p>No webCoRE pistons were found in the last scan.</p>';
+  // The fact first when there is nothing to rate (HAM walkthrough of 2.4.65: 160 words of caveats came before it).
+  if (!pistons.length) return '<p>No webCoRE pistons were found in the last scan.</p>';
   h += MR.running ? '<p class="mrProgress">Assessing ' + extEsc(MR.results.length) + ' of ' + extEsc(pistons.length) + ' pistons...</p>' : '';
   h += '<div class="mrRefresh">' +
     '<button type="button" class="rowbtn" id="mrRerun"' + (MR.running ? ' disabled' : '') + '>Refresh Scan</button>' +
@@ -23680,7 +23723,7 @@ function buildInsights() {
   if (D.disabledDevicesInUse.length) {
     attentionBody += '<p class="insLead">' + amPlural(D.disabledDevicesInUse.length, 'disabled device is', 'disabled devices are') + ' still commanded or used as a trigger. Those commands cannot land and those triggers cannot fire.</p>';
     attentionBody += rows(D.disabledDevicesInUse,
-      function (id) { return (D.disabledDeviceUsers[id] || []).length + ' automations'; },
+      function (id) { return (D.disabledDeviceUsers[id] || []).length + ((D.disabledDeviceUsers[id] || []).length === 1 ? ' automation' : ' automations'); },
       function (id) { return advice('disabledDeviceInUse') + '<p class="sub"><b>Used by:</b> ' + appLinks(D.disabledDeviceUsers[id]) + '</p>'; });
   }
   if (hc.nameStateMismatches.length) {
@@ -23714,7 +23757,7 @@ function buildInsights() {
   const reviewCount = D.contested.length + hubVarWorth;
   let reviewBody = '<p class="insLead">' + amPlural(D.contested.length, 'device has', 'devices have') + ' shared control. This is often intentional.</p>';
   reviewBody += rows(D.contested,
-    function (id) { return D.statefulCommanders[id].length + ' automations'; },
+    function (id) { return D.statefulCommanders[id].length + (D.statefulCommanders[id].length === 1 ? ' automation' : ' automations'); },
     function (id) {
       return advice('contestedDevice') + '<p class="sub"><b>Controlling apps:</b> ' + appLinks(D.statefulCommanders[id]) + '</p>';
     });
@@ -23780,7 +23823,7 @@ function buildInsights() {
   if (D.notifiedOnly.length) {
     normalBody += '<p class="insLead">' + amPlural(D.notifiedOnly.length, 'device is', 'devices are') + ' commanded only by notifications, chimes or speech - nothing that leaves a lasting state. Normal for phones, speakers and brokers.</p>';
     normalBody += rows(D.notifiedOnly,
-      function (id) { return D.anyCommanders[id].length + ' automations'; },
+      function (id) { return D.anyCommanders[id].length + (D.anyCommanders[id].length === 1 ? ' automation' : ' automations'); },
       function (id) { return advice('notificationOnly') + '<p class="sub"><b>Used by:</b> ' + appLinks(D.anyCommanders[id]) + '</p>'; });
   }
   if (D.readOnly.length) {
@@ -23847,7 +23890,7 @@ function buildInsights() {
   // --- Assemble ------------------------------------------------------------
   const cards = [
     { key: 'attention', label: GUIDE.categories.attention.label, count: attentionCount },
-    { key: 'review', label: 'Shared control', count: reviewCount },
+    { key: 'review', label: GUIDE.categories.review.label, count: reviewCount },
     { key: 'cleanup', label: GUIDE.categories.cleanup.label, count: cleanupCount },
     { key: 'normal', label: GUIDE.categories.normal.label, count: normalCount }
   ];
@@ -26201,7 +26244,7 @@ function buildExportPayload(ext, icons, failedFetches, migrationRatings) {
     privacyNote: 'Device, room and app names below reflect a real home. Treat this file with the same care as the underlying device list - review before sharing it outside a trusted context.',
     schema: {
       devices: 'Every device on the hub. iconCategory is a best-guess classification (lighting, doors, water, motion...), "unknown" if nothing matched. capabilities is the raw Hubitat capability list this device reports (what iconCategory was derived from); null if this device was not present in the same fetch that supplied room/capabilities (a scan run since the page loaded, in the rare case one raced this export). iconCategory "connector" (schema 4, v2.0.14) marks a Hub Variable Connector device - a virtual device Hubitat keeps synchronized with the value of a hubVariables[] entry, not an independent physical device; find the variable it belongs to via that variable connector.deviceId field (hubVariables[]) or the synchronizedWith edge naming this device as its target (edges[]). A Connector device is represented in the same bulk device-enumeration endpoint every other device on this hub is discovered through, but nested inside its "Variable Connectors" parent entry rather than as a top-level device (a live platform finding, corrected v2.1.7) - so on a build before that fix its capabilities/room could read null even though the hub reported them, and on this build they resolve the same as any other device once the whole endpoint tree, not just its top level, is walked. Confirmed live: Hubitat also creates its own single parent device named "Variable Connectors" that lists every per-variable Connector in one place. That parent device is classified iconCategory "connector" too (the same detection rule catches it), but no hubVariables[] entry links to it and no synchronizedWith edge names it as a target - it manages the feature, it is not synchronized with one specific variable. Do not assume every "connector" device resolves to exactly one hubVariables[] entry. disabled (schema 8) reflects the per-device Disabled toggle Hubitat itself reports - true if the device is turned off entirely, independent of any app or rule state; never inferred from missing subscriptions, inactivity, orphan status, driver type or parent-child position (item 18).',
-      apps: 'Every installed app, including every automation rule. status: active | disabled | paused | inert (installed but touches nothing) | unscanned (never reached during the scan) | unreadable (hub would not answer for it) | deleted-but-referenced (no longer exists as an app, but another rule still names it - appType is null in this one case, expected, not a decoding gap). disabled and paused (schema 8) are reported separately, not merged into one collapsed value as in schema 7 and earlier - disabled is a hub-level toggle reported for any app type, paused is Rule Machine-specific execution-paused state reported only for a rule that has that concept; disabled wins when both happen to be true, matching the map label precedence. parentId/childIds describe container apps (e.g. Button Controllers holding several Button Rules). hasDecodedFlow: true if this app has a matching entry in ruleFlows - false does not mean broken, it usually means the app is not a rule at all (an integration, a service), is an inert/no-action recognized rule, or is a rule on an engine this app cannot decode (Room Lighting, Basic Rules, Simple Automation). rmConstructs is present on every Rule Machine app for which extraction ran, even when hasDecodedFlow is false; [] means extraction ran and found no recognized saved construct, while absence means this engine was not covered. A matching ruleFlows entry repeats the same array for consumer convenience. webCoRE pistons carry a decoded flow (v2.3.0). hubVariableDecode is present for webCoRE pistons only: status is complete, not-present or error; relationships lists the bounded read/write/usesVar relationship types the decoder can emit; error is a fixed code or null. It reports only saved Hub Variable relationship decoding, not webCoRE flow decoding. deviceRelationshipCoverage (schema 12, v2.2.8) is null for other apps; for a webCoRE piston it is complete (every direct device operand resolved), partial (at least one resolved and at least one did not - see edges[] for what did resolve), none (a clean decode found zero direct device operands), or error (the whole piston decode failed); for the webCoRE container itself it is always parent-permissions-omitted, since its own permission selections are never presented as an actual piston use.',
+      apps: 'Every installed app, including every automation rule. status: active | disabled | paused | inert (installed but touches nothing) | unscanned (never reached during the scan) | unreadable (hub would not answer for it) | deleted-but-referenced (no longer exists as an app, but another rule still names it - appType is null in this one case, expected, not a decoding gap). disabled and paused (schema 8) are reported separately, not merged into one collapsed value as in schema 7 and earlier - disabled is a hub-level toggle reported for any app type, paused is the execution-paused state of Rule Machine and Visual Rule Builder 2.0 rules, reported only for a rule that has that concept; disabled wins when both happen to be true, matching the map label precedence. parentId/childIds describe container apps (e.g. Button Controllers holding several Button Rules). hasDecodedFlow: true if this app has a matching entry in ruleFlows - false does not mean broken, it usually means the app is not a rule at all (an integration, a service), is an inert/no-action recognized rule, or is a rule on an engine this app cannot decode (Room Lighting, Basic Rules, Simple Automation). rmConstructs is present on every Rule Machine app for which extraction ran, even when hasDecodedFlow is false; [] means extraction ran and found no recognized saved construct, while absence means this engine was not covered. A matching ruleFlows entry repeats the same array for consumer convenience. webCoRE pistons carry a decoded flow (v2.3.0). hubVariableDecode is present for webCoRE pistons only: status is complete, not-present or error; relationships lists the bounded read/write/usesVar relationship types the decoder can emit; error is a fixed code or null. It reports only saved Hub Variable relationship decoding, not webCoRE flow decoding. deviceRelationshipCoverage (schema 12, v2.2.8) is null for other apps; for a webCoRE piston it is complete (every direct device operand resolved), partial (at least one resolved and at least one did not - see edges[] for what did resolve), none (a clean decode found zero direct device operands), or error (the whole piston decode failed); for the webCoRE container itself it is always parent-permissions-omitted, since its own permission selections are never presented as an actual piston use.',
       externalSystems: 'Systems outside the hub an app depends on, drawn as nodes on the map - a mix of auto-matched community registry entries and declarations entered by the hub owner (see externalSystemDeclarations below for the raw declarations themselves, which is a different, smaller list - not every declared type becomes a node here, and not every node here came from a declaration).',
       hubVariables: 'Hub-wide shared state - every variable the hub itself reports (identitySource "hub-inventory") when authoritative inventory was available for this scan (see scan.hubVariableInventory.status), reconciled with variables one or more rules confirmed to read or write. v2.1.4 (schema 5, Gate C): the previous "reference-derived" identitySource - a decoded rule configuration reference not confirmed against authoritative inventory - is retired. Gate A found that a bare structured reference (an xVarV/xVar_/xVar picker value) alone does not prove Hub scope at all, since the same storage shape is used for a rule-local Local Variable, so this export no longer manufactures a Hub Variable node from an unconfirmed name; identitySource is expected to always be "hub-inventory" for every entry here - a null value would mean that expectation was violated, and should be treated as a defect report rather than a third valid category. A reference this app cannot confirm against authoritative inventory appears instead in ruleFlows[].nonResolvedVariableReferences with status "unresolved", never as a hubVariables[] entry - see the ruleFlows schema entry and the limitations on Local Variable identity below. variableType is Number/Decimal/String/Boolean/DateTime, or null if not yet resolved. connector is the linked Connector device ({deviceId, connectorType}) when Hubitat reports one, else null - see the synchronizedWith edge for the same relationship in the edges array. connectorType is the type the device itself reports when the regular device inventory for this hub independently lists it, otherwise the projected Connector attribute label Hubitat reports (observed live: "Variable", "Humidity") - not necessarily the underlying driver name. currentValue is always null in this export (see limitations). v2.1.6 (schema 6): this array is no longer the only possible target of a write/read edge in edges[] - a Local Variable can be one too; see the edges schema entry for how to tell them apart.',
       localVariables: 'Rule-owned variables, flat and complete across every engine, keyed by identity (schema 12, v2.2.8). Undocumented before schema 12 even though the array itself already existed, while the edges entry pointed consumers at ruleFlows[].localVariables[] instead - that nested copy only covers engines with a decoded flow, so it silently omits every webCoRE piston local. Join write/read edges against THIS array. ownerAppId is the single app that owns the variable, and a Local Variable only ever has that one app as an edge source. engine is resolved from that owning app, not from the variable, and is "Rule Machine" or "webCoRE". engineVariableType is the declared type the engine itself states where it states one (a webCoRE define block gives integer/string/boolean/dynamic); variableType is the Hubitat-style type and is null for webCoRE, which does not use it. unreferenced true means the variable is declared but no decoded read or write references it - an observation about the coverage of this decoder, not proof the rule never uses it. Values are never exported.',
@@ -26433,8 +26476,8 @@ document.getElementById('legendPanelClose').addEventListener('click', function (
   if (dismissed) return;
   const hint = document.createElement('div');
   hint.id = 'hint';
-  hint.innerHTML = '<b>Start here</b><br>' +
-    'This is every app, device, variable and external system on your hub at once, so it looks busy - that is expected.<br><br>' +
+  hint.innerHTML = '<b>Welcome</b><br>' +
+    'This is every app, device, variable and external system on your hub at once.<br><br>' +
     '<b>Click any node</b> to drill in, or use Quick Search or the dropdowns above to jump straight to an app, device or variable. Click a rule and you also get a flowchart of how it works. Click one of its devices to see everything else touching that device.<br><br>' +
     '<b>Other panels:</b> Insights (a health check for the whole map), External systems, Pivot tables, Device icons, Hubitat release activity.<br><br>' +
     'Take your time to explore.' +
