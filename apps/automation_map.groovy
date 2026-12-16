@@ -22168,13 +22168,7 @@ function rmcRender() {
     box.innerHTML = html;
     return;
   }
-  // No Rule Machine rules: said so, not "your 0 Rule Machine rules" (HAM walkthrough of 2.4.65).
-  if (!Number(s.rules)) {
-    html += '<h4>2. Your Rule Machine rules</h4><p class="sub">The last scan found no Rule Machine rules on this hub.</p>';
-    box.innerHTML = html;
-    return;
-  }
-  html += '<h4>2. Requirements detected in your ' + extEsc(String(s.rules)) + ' Rule Machine rule' + (Number(s.rules) === 1 ? '' : 's') + '</h4>';
+  html += '<h4>2. Requirements detected in your ' + extEsc(String(s.rules)) + ' Rule Machine rules</h4>';
   html += '<p class="sub">This compares the requirements detected in your rules with ' + extEsc(engName) +
     ' capabilities. It does not mean your rules have been converted or tested in HAI.</p>';
   if (rmCats.length) {
