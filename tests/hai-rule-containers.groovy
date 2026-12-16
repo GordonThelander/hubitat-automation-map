@@ -74,7 +74,7 @@ check('no rt entry in the state') {
     Map d = status(rt())
     d.appState = [[name: 'editorLink', value: 'x']]
     Map r = script.haiContainerFacts(d, 'HAI rule HR-1')
-    assert r.checked == false && r.reason.contains('rt')
+    assert r.checked == false && r.reason == 'it holds no rule'
 }
 check('an rt entry that is not a map') {
     Map r = script.haiContainerFacts(status('not json at all'), 'HAI rule HR-1')
