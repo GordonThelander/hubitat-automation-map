@@ -1,3 +1,19 @@
+v2.4.66: Hubitat Automation Map (HAM) shows how your installed Hubitat apps, rules and devices connect in an interactive graph you can explore, search and export.
+
+Changes since v2.4.61:
+
+* Rule flowcharts are much easier to read. They use the same typeface as the rest of the map, the lines inside a step are left aligned instead of centred, the steps sit closer together so far more of a rule fits on one screen, and a step no longer repeats a device name it has already given.
+* A rule's flowchart opens over the legend instead of underneath it, and panels are solid, so nothing shows through from behind.
+* The search dropdown fits inside its own box instead of hanging out over the map.
+* The short legend is now built from the same list as the full one, so everything in the short legend is in the full one too.
+* The welcome note is shorter and tells you what to click, and "Start here" now means one thing, the line at the top of Insights.
+* A paused Visual Rule Builder 2.0 rule shows as paused. It used to be drawn as though it were running.
+* The map can open straight at one rule from a link, which is how Hubitat Automation Intelligence's "See the flow" reaches it.
+* If the map's drawing libraries cannot be fetched from the first site, it tries a second one, so one site being down no longer leaves you without a map.
+* Plainer words throughout: the app page counts items, hub variables and standalone apps in plain English and says how long the scan took, the legend explains itself without jargon, and the Insights tile matches the section it opens. Lines that a scan writes down change wording at the next scan.
+
+After upgrading: the settings page asks you to run a scan.
+
 v2.4.61: Hubitat Automation Map (HAM) shows how your installed Hubitat apps, rules and devices connect in an interactive graph you can explore, search and export.
 
 Changes since v2.4.59:
