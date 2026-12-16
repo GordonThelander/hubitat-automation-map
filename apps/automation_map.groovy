@@ -18476,7 +18476,7 @@ if (typeof window.vis === 'undefined') {
      its own intrinsic size. Scroll it inside the panel rather than letting it
      set the panel's width, which is what the cap above exists to prevent. */
   #flowChart { overflow-x:auto; }
-  #flowChart .nodeLabel { text-align:left; }
+  #flowChart .node foreignObject div { text-align:left !important; }
   /* Zoomed in, the chart is wider than the panel on purpose. The panel body
      scrolls it instead, so the sideways scrollbar stays at the panel's edge. */
   #flow.flowZoomed #flowChart { overflow-x:visible; }
