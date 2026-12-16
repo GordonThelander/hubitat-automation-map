@@ -55,7 +55,7 @@ const NODES = [
       haiContainer: { checked: true, ruleId: 'HR-4', staged: false, subs: 1, nameKind: 'placeholder' } },
     // State not in the expected shape.
     { id: 'a5', group: 'app', title: 'HAI rule HR-5', appType: C,
-      haiContainer: { checked: false, reason: 'its state holds no rt entry' } },
+      haiContainer: { checked: false, reason: 'it holds no rule' } },
     // A container scanned before the check existed: no facts at all.
     { id: 'a6', group: 'app', title: 'HAI rule HR-6', appType: 'HAI Rule Container' },
     // An app the scan could not read: its type is unknown.
@@ -109,7 +109,7 @@ check('the placeholder name on an orphan agrees with its state, so it is no disa
 });
 check('a state in an unexpected shape is "could not check", with the reason, never an orphan or a pass', function () {
     const c = H.couldNotCheck.find(function (x) { return x.id === 'a5'; });
-    if (!c || c.reason !== 'its state holds no rt entry') throw new Error(JSON.stringify(c));
+    if (!c || c.reason !== 'it holds no rule') throw new Error(JSON.stringify(c));
     if (H.withoutRule.indexOf('a5') >= 0 || H.checked.indexOf('a5') >= 0) throw new Error('a5 was judged');
 });
 check('a container with no facts at all is "could not check", never counted as fine', function () {
@@ -184,7 +184,7 @@ check('the panel lists disagreements and unchecked containers under Needs attent
     const a = sectionOf('attention');
     if (a.indexOf('HAI Rule Containers have names that disagree') < 0) throw new Error('no disagreement lead');
     if (a.indexOf('This is a defect in HAI') < 0) throw new Error('not labelled a defect in HAI');
-    if (a.indexOf('could not be checked for a rule') < 0 || a.indexOf('its state holds no rt entry') < 0) {
+    if (a.indexOf('could not be checked for a rule') < 0 || a.indexOf('it holds no rule') < 0) {
         throw new Error('no could-not-check lead with its reason');
     }
 });
