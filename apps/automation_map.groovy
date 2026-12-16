@@ -79,7 +79,7 @@ import java.security.MessageDigest
 // otherwise show up as an app referencing every device on the hub, and the
 // release would do the same from the dev copy's point of view.
 @Field static final String APP_FAMILY = 'Automation Map'
-@Field static final String APP_VERSION = '2.4.64'
+@Field static final String APP_VERSION = '2.4.65'
 // Production-build profile (backlog item 16 / production_build_methodology.md
 // phase 2). BUILD_CHANNEL is substituted to 'production' by the generated
 // production candidate; every intentional Dev/production behaviour
@@ -921,7 +921,7 @@ a.hrefElem[href*="automation-map.html"], a.hrefElem[href*="automation-map.html"]
                         // omitted rather than shown as "(null s)".
                         String durationSuffix = state.lastScanDurationSeconds != null ?
                             " (${state.lastScanDurationSeconds}s)" : ''
-                        progress = "Last scan : <span style='color:#2e7d32'>${when}</span>${durationSuffix}"
+                        progress = "Last scan: <span style='color:#2e7d32'>${when}</span>${durationSuffix}"
                     }
                     // Wrapped in an id'd span, not a bare paragraph - amProgressPoll()
                     // below replaces this element's text in place once JS takes over,
@@ -2161,7 +2161,7 @@ String compatibilitySummary(Map graph) {
     if (inert > 0) s << ", including ${inert} freestanding apps"
     s << "."
     String haiNote = haiParentInstalled() ? '' : ' (not installed)'
-    s << "<br><span style='opacity:0.75'>Flow decoding supports Rule Machine 5.1, Visual Rule Builder 2.0, Experimental HAI Rule Engine${haiNote}, webCoRE pistons, Notifier as well as hub and local variables.</span>"
+    s << "<br><span style='opacity:0.75'>Flow diagrams are drawn for Rule Machine 5.1, Visual Rule Builder 2.0, Experimental HAI Rule Engine${haiNote}, webCoRE pistons, Notifier as well as hub and local variables.</span>"
     s << haiCoverageSummary(graph)
     return s.toString()
 }
@@ -11051,7 +11051,7 @@ Map haiContainerFacts(Map data, String label) {
     (entries as List).each { Object e ->
         if (e instanceof Map && "${(e as Map).name}" == 'rt') { rtSeen = true; rtRaw = (e as Map).value }
     }
-    if (!rtSeen) return [checked: false, reason: 'its state holds no rt entry']
+    if (!rtSeen) return [checked: false, reason: 'it holds no rule']
     // Not yet measured whether statusJson returns a map-valued state entry as
     // an object or as its JSON text, so both are read rather than one refused.
     if (rtRaw instanceof String) {
@@ -18130,7 +18130,7 @@ if (typeof window.vis === 'undefined') {
   /* 14px, matching #legendPanel's own explicit base - Gordon flagged the
      compact and full legend reading at two different sizes live. Both are
      now anchored to the same value rather than each picking its own. */
-  #legend { position:absolute; top:55px; left:10px; z-index:8500; background:rgba(0,0,0,0.55); padding:10px 14px; border-radius:14px; font-size:14px; width:var(--leftColWidth); box-sizing:border-box; max-height:calc(100vh - 70px); overflow-y:auto; }
+  #legend { position:absolute; top:55px; left:10px; z-index:19; background:rgba(0,0,0,0.55); padding:10px 14px; border-radius:14px; font-size:14px; width:var(--leftColWidth); box-sizing:border-box; max-height:calc(100vh - 70px); overflow-y:auto; }
   /* z-index:9000, not 10 - the .cb-popup fix (z-index:9000 on the popup
      itself) turned out not to be the real fix. CSS stacking is
      hierarchical: a child's z-index only wins WITHIN its own ancestor's
@@ -18476,6 +18476,7 @@ if (typeof window.vis === 'undefined') {
      its own intrinsic size. Scroll it inside the panel rather than letting it
      set the panel's width, which is what the cap above exists to prevent. */
   #flowChart { overflow-x:auto; }
+  #flowChart .node foreignObject div { text-align:left !important; }
   /* Zoomed in, the chart is wider than the panel on purpose. The panel body
      scrolls it instead, so the sideways scrollbar stays at the panel's edge. */
   #flow.flowZoomed #flowChart { overflow-x:visible; }
@@ -18576,7 +18577,8 @@ if (typeof window.vis === 'undefined') {
   #decodeCoverageCard .dcCaution { color:#d9a441; }
   #decodeCoverageCard .dcPartial { font-weight:700; margin:4px 0; }
   /* Migration assessment card (v2.3.1): collapsed to a header and two ratings, expands on click. */
-  /* Above every panel (panelTopZ climbs from 20), below the legend (8500) and the control rail (9000). */
+  /* Above every panel (panelTopZ climbs from 20), below the control rail (9000). The legend sits under the panels (19,
+     2.4.65): a panel is what the person just opened, the legend is always there. */
   #migrationCard { position:absolute; top:12px; left:50%; transform:translateX(-50%); z-index:8000; width:340px; max-width:calc(100vw - 32px); max-height:calc(100vh - 40px); overflow-y:auto; border-radius:10px; border:2px solid #c2185b; background:rgba(4,20,27,0.96); box-shadow:0 4px 18px rgba(0,0,0,0.45); box-sizing:border-box; font-size:14px; }
   #migrationCard .maBody li { margin:2px 0; }
   #migrationCard .maScale { display:grid; grid-template-columns:auto 1fr; gap:4px 8px; align-items:center; font-size:0.85em; }
@@ -18938,12 +18940,12 @@ if (typeof window.vis === 'undefined') {
   <div class="legend-row"><span class="swatch sw-square" style="background:#6d6a5f"></span>App paused or disabled - label ends "(Paused)" or "(Disabled)"</div>
   <div class="legend-row"><span class="swatch sw-square sw-inert"></span>App with no device or rule relationship - its label says why</div>
   <div class="legend-row"><span class="swatch sw-square sw-unreadable"></span>Could not be read during the scan - rescan to retry</div>
-  <div class="legend-row"><span class="swatch sw-dot" style="background:#5f7d8c"></span>Device - icon by type (light, door, sensor...), grey with no app focused. Wrong? Device icons panel.</div>
+  <div class="legend-row"><span class="swatch sw-dot" style="background:#5f7d8c"></span>Device - icon by type (light, door, sensor...), grey with no app focused. If an icon is wrong, change it in the Device icons panel.</div>
   <div class="legend-row"><span class="swatch sw-dot" style="background:#5f7d8c"></span>Device disabled on the hub - same colour and icon as any device, label ends "(Disabled)"</div>
   <div class="legend-row"><span class="swatch sw-diamond" style="background:#cfd8dc"></span>External system - declared, not detected</div>
   <div class="legend-row"><span class="swatch sw-triangle" style="color:#4fb3a9"></span>Hub Variable - shared state a rule writes or reads</div>
   <div class="legend-row"><span class="swatch sw-triangle-down" style="color:#7986cb"></span>Local Variable - belongs to one rule only</div>
-  <div class="legend-row"><span class="swatch sw-triangle-down" style="color:#7986cb; opacity:0.55"></span>Local Variable, dashed - declared but no proven decoded reference in this rule</div>
+  <div class="legend-row"><span class="swatch sw-triangle-down" style="color:#7986cb; opacity:0.55"></span>Local Variable, dashed - declared but not used anywhere in this rule</div>
   <div class="note" style="margin:2px 0 6px 0">Focus an app and each device instead takes the colour of its role below, shown as both a line and the dot the device itself becomes.</div>
   <div class="legend-row"><span class="swatch sw-dot" style="background:#9b59b6"></span><span class="line" style="border-color:#9b59b6"></span>Trigger - app listens to this device</div>
   <div class="legend-row"><span class="swatch sw-dot" style="background:#16a085"></span><span class="line" style="border-color:#16a085"></span>Constraint - condition / required expression</div>
@@ -20497,7 +20499,9 @@ function loadMermaid() {
     // node text (mermaid's own 16px default) was the dominant reason the
     // panel ran large. 12px then read as too small against the 375px panel, so
     // 14px is the settled middle: still under mermaid's default, still legible.
-    mermaid.initialize({ startOnLoad: false, theme: 'dark', flowchart: { useMaxWidth: false }, themeVariables: { fontSize: '14px' } });
+    // The page's own typeface and left-aligned lines (HAM stranger pass, 16 Dec 2026): mermaid's default font differed from
+    // every other word on the page, and its centred labels made each bullet line start at a different place.
+    mermaid.initialize({ startOnLoad: false, theme: 'dark', flowchart: { useMaxWidth: false, htmlLabels: true, rankSpacing: 18, nodeSpacing: 24 }, themeVariables: { fontSize: '14px', fontFamily: 'Mulish, ui-sans-serif, system-ui, sans-serif' } });
   });
   return mermaidReady;
 }
@@ -20579,7 +20583,10 @@ function mermaidFor(steps) {
   }
   function nodeText(s) {
     let t = wrap(mermaidEscape(s.label), 46);
-    if (s.devices && s.devices.length) {
+    // The device line only when the step's own words do not already name every device ("Off: Silent Mode" over
+    // "Silent Mode" said it twice, HAM stranger pass, 16 Dec 2026).
+    const named = s.devices && s.devices.every(function (d) { return String(s.label).indexOf(String(d)) >= 0; });
+    if (s.devices && s.devices.length && !named) {
       t += '<br/><i>' + wrap(mermaidEscape(deviceSummary(s.devices)), 46) + '</i>';
     }
     return t;
@@ -20609,7 +20616,7 @@ function mermaidFor(steps) {
       }
       // Diamonds grow in BOTH dimensions with their text, so they are wrapped
       // harder than boxes to stop one long condition dominating the diagram.
-      const id = emit('diamond', wrap(mermaidEscape(s.cond || s.label), 30), 'cond');
+      const id = emit('hex', wrap(mermaidEscape(s.cond || s.label), 30), 'cond');
       connect(id);
       if (s.ctrl === 'if') stack.push({ branchTails: [], pendingFalse: [] });
       if (stack.length) stack[stack.length - 1].pendingFalse = [{ id: id, label: 'no' }];
@@ -20725,17 +20732,9 @@ function sizeModernPanel(panel) {
   const controlsRect = controlsEl ? controlsEl.getBoundingClientRect() : null;
   const gap = 14;
   const left = 10;
-  // Classic-mode #flow is the one panel that opens with the legend still
-  // visible beside it (syncLegendVisibility), so status-bar-only positioning
-  // put it directly on top of the legend - same left:10px corner, same
-  // area, legend simply painted underneath. Give it the legend's actual
-  // bottom edge too (rect stays accurate even mid-transition, since
-  // visibility:hidden still lays the legend out) so it opens below the
-  // legend instead of over it, whatever the legend's current content height.
-  const legendEl = document.getElementById('legend');
-  const isFlowClassic = panel === flowPanel && !panel.classList.contains('modernPanelLarge');
-  const legendBottom = (isFlowClassic && legendEl) ? legendEl.getBoundingClientRect().bottom : 0;
-  const top = Math.max(statusRect ? statusRect.bottom : 45, legendBottom) + gap;
+  // 2.4.65 (Gordon, 16 Dec 2026): the flow panel opens just under the status bar, over the legend, which now sits
+  // beneath every panel. Below the legend it lost a third of the screen, and a long rule did not fit.
+  const top = (statusRect ? statusRect.bottom : 45) + gap;
   panel.style.left = left + 'px';
   panel.style.top = top + 'px';
   // A large panel keeps a fixed height: it is a full-area workspace and should
@@ -21403,8 +21402,8 @@ function showFlow(appId) {
   // A rule from another engine is not decoded here: that engine publishes its
   // own steps, so the sentence must not claim this app read them off the hub.
   setFlowSub(node && node.engine === 'HAI'
-    ? 'Steps as Hubitat Automation Intelligence publishes them for this rule. A reading aid: the rule page itself remains the authority.'
-    : 'Decoded execution order, reconstructed from the internal state of the app. A reading aid: the app page itself remains the authority.', false);
+    ? 'A picture of this rule, from what Hubitat Automation Intelligence publishes. The rule page itself is the authority.'
+    : 'A picture of this app, worked out from its settings. The app page itself is the authority.', false);
   renderEngineLink(node);
   flowChart.innerHTML = '';
   const id = 'mmd' + Date.now();
@@ -23776,7 +23775,7 @@ function buildInsights() {
   if (D.disabledDevicesInUse.length) {
     attentionBody += '<p class="insLead">' + amPlural(D.disabledDevicesInUse.length, 'disabled device is', 'disabled devices are') + ' still commanded or used as a trigger. Those commands cannot land and those triggers cannot fire.</p>';
     attentionBody += rows(D.disabledDevicesInUse,
-      function (id) { return (D.disabledDeviceUsers[id] || []).length + ' automations'; },
+      function (id) { return (D.disabledDeviceUsers[id] || []).length + ((D.disabledDeviceUsers[id] || []).length === 1 ? ' automation' : ' automations'); },
       function (id) { return advice('disabledDeviceInUse') + '<p class="sub"><b>Used by:</b> ' + appLinks(D.disabledDeviceUsers[id]) + '</p>'; });
   }
   if (hc.nameStateMismatches.length) {
@@ -23810,7 +23809,7 @@ function buildInsights() {
   const reviewCount = D.contested.length + hubVarWorth;
   let reviewBody = '<p class="insLead">' + amPlural(D.contested.length, 'device has', 'devices have') + ' shared control. This is often intentional.</p>';
   reviewBody += rows(D.contested,
-    function (id) { return D.statefulCommanders[id].length + ' automations'; },
+    function (id) { return D.statefulCommanders[id].length + (D.statefulCommanders[id].length === 1 ? ' automation' : ' automations'); },
     function (id) {
       return advice('contestedDevice') + '<p class="sub"><b>Controlling apps:</b> ' + appLinks(D.statefulCommanders[id]) + '</p>';
     });
@@ -23876,7 +23875,7 @@ function buildInsights() {
   if (D.notifiedOnly.length) {
     normalBody += '<p class="insLead">' + amPlural(D.notifiedOnly.length, 'device is', 'devices are') + ' commanded only by notifications, chimes or speech - nothing that leaves a lasting state. Normal for phones, speakers and brokers.</p>';
     normalBody += rows(D.notifiedOnly,
-      function (id) { return D.anyCommanders[id].length + ' automations'; },
+      function (id) { return D.anyCommanders[id].length + (D.anyCommanders[id].length === 1 ? ' automation' : ' automations'); },
       function (id) { return advice('notificationOnly') + '<p class="sub"><b>Used by:</b> ' + appLinks(D.anyCommanders[id]) + '</p>'; });
   }
   if (D.readOnly.length) {
