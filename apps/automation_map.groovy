@@ -79,7 +79,7 @@ import java.security.MessageDigest
 // otherwise show up as an app referencing every device on the hub, and the
 // release would do the same from the dev copy's point of view.
 @Field static final String APP_FAMILY = 'Automation Map'
-@Field static final String APP_VERSION = '2.4.65'
+@Field static final String APP_VERSION = '2.4.66'
 // Production-build profile (backlog item 16 / production_build_methodology.md
 // phase 2). BUILD_CHANNEL is substituted to 'production' by the generated
 // production candidate; every intentional Dev/production behaviour
@@ -920,7 +920,7 @@ a.hrefElem[href*="automation-map.html"], a.hrefElem[href*="automation-map.html"]
                         // ended through a failure path that never reaches finishScan's closure -
                         // omitted rather than shown as "(null s)".
                         String durationSuffix = state.lastScanDurationSeconds != null ?
-                            " (${state.lastScanDurationSeconds}s)" : ''
+                            " (took ${state.lastScanDurationSeconds} s)" : ''
                         progress = "Last scan: <span style='color:#2e7d32'>${when}</span>${durationSuffix}"
                     }
                     // Wrapped in an id'd span, not a bare paragraph - amProgressPoll()
@@ -2142,7 +2142,7 @@ String compatibilitySummary(Map graph) {
     int nodeCount = (graph.nodes ?: []).size()
     int relationshipCount = (graph.edges ?: []).size()
     int inert = (state.appsInert ?: 0) as Integer
-    s << "<b>Your map contains:</b> ${appCount} apps, ${deviceCount} devices, ${nodeCount} nodes"
+    s << "<b>Your map contains:</b> ${appCount} apps, ${deviceCount} devices, ${nodeCount} items in all"
 
     // v2.0.14: only shown when the authoritative inventory itself succeeded
     // (complete or complete-with-gaps) - a failed/not-supported inventory has
@@ -2154,11 +2154,11 @@ String compatibilitySummary(Map graph) {
         int hubVarCount = (hubVarInv.count ?: 0) as Integer
         int hubVarConnCount = (state.hubVariableConnectorCount ?: 0) as Integer
         String variableLabel = hubVarCount == 1 ? 'Hub Variable' : 'Hub Variables'
-        String connectorLabel = hubVarConnCount == 1 ? '1 with a connector' : "${hubVarConnCount} with connectors"
+        String connectorLabel = hubVarConnCount == 1 ? '1 also shown as a device (a connector)' : "${hubVarConnCount} also shown as devices (connectors)"
         s << " and ${hubVarCount} ${variableLabel} (${connectorLabel})"
     }
     s << ", resulting in ${relationshipCount} relationships"
-    if (inert > 0) s << ", including ${inert} freestanding apps"
+    if (inert > 0) s << ", including ${inert} apps that stand alone, linked to nothing"
     s << "."
     String haiNote = haiParentInstalled() ? '' : ' (not installed)'
     s << "<br><span style='opacity:0.75'>Flow diagrams are drawn for Rule Machine 5.1, Visual Rule Builder 2.0, Experimental HAI Rule Engine${haiNote}, webCoRE pistons, Notifier as well as hub and local variables.</span>"
@@ -18254,7 +18254,7 @@ if (typeof window.vis === 'undefined') {
      interactive UI - nothing should ever legitimately need to sit above
      it, so this is set far enough past any realistic panelTopZ value that
      it does not need recalculating against that counter as it grows. */
-  .cb-popup { position:absolute; z-index:9000; right:0; width:480px; top:calc(100% + 2px); background:#041b23; border:1px solid #1e5878; border-radius:12px; box-shadow:0 6px 22px rgba(0,0,0,0.45); overflow:hidden; }
+  .cb-popup { position:absolute; z-index:9000; right:0; width:100%; min-width:260px; box-sizing:border-box; top:calc(100% + 2px); background:#041b23; border:1px solid #1e5878; border-radius:12px; box-shadow:0 6px 22px rgba(0,0,0,0.45); overflow:hidden; }
   /* The dedicated search field - first row of the popup, auto-focused on
      open, visually its own zone (bottom border) above the options list. */
   .cb-search { display:block; width:100%; box-sizing:border-box; padding:6px 8px; font:inherit; border:0; border-bottom:1px solid #1e5878; background:#0d3446; color:#eee; }
@@ -18423,7 +18423,7 @@ if (typeof window.vis === 'undefined') {
      set width to exactly the space free before the control rail and the
      panel still rendered 32px into it, right up against border-box's
      absence rather than any error in the free-space arithmetic itself. */
-  .modernPanel { position:absolute; top:100px; left:10px; z-index:20; background:rgba(4,20,27,0.96); padding:0 16px 12px 16px; border-radius:6px;
+  .modernPanel { position:absolute; top:100px; left:10px; z-index:20; background:rgb(4,20,27); padding:0 16px 12px 16px; border-radius:6px;
                  box-sizing:border-box; font-size:13px;
                  display:none; flex-direction:column; box-shadow:0 4px 24px rgba(0,0,0,0.5); }
   /* Large by design, matching Gordon's own live-annotated "use the full
@@ -18947,22 +18947,7 @@ if (typeof window.vis === 'undefined') {
   <div class="legend-row"><span class="swatch sw-triangle-down" style="color:#7986cb"></span>Local Variable - belongs to one rule only</div>
   <div class="legend-row"><span class="swatch sw-triangle-down" style="color:#7986cb; opacity:0.55"></span>Local Variable, dashed - declared but not used anywhere in this rule</div>
   <div class="note" style="margin:2px 0 6px 0">Focus an app and each device instead takes the colour of its role below, shown as both a line and the dot the device itself becomes.</div>
-  <div class="legend-row"><span class="swatch sw-dot" style="background:#9b59b6"></span><span class="line" style="border-color:#9b59b6"></span>Trigger - app listens to this device</div>
-  <div class="legend-row"><span class="swatch sw-dot" style="background:#16a085"></span><span class="line" style="border-color:#16a085"></span>Constraint - condition / required expression</div>
-  <div class="legend-row"><span class="swatch sw-dot" style="background:#3d7ea6"></span><span class="line" style="border-color:#3d7ea6"></span>Monitor - app reads this device's state</div>
-  <div class="legend-row"><span class="swatch sw-dot" style="background:#7fae42"></span><span class="line" style="border-color:#7fae42"></span>Action - app can command this device</div>
-  <div class="legend-row"><span class="swatch sw-dot" style="background:#c98b6b"></span><span class="line" style="border-color:#c98b6b; border-top-style:dotted"></span>Exposed - published to an external system</div>
-  <div class="legend-row"><span class="swatch sw-dot" style="background:#8090a0"></span><span class="line" style="border-color:#8090a0; border-top-style:dashed"></span>Owns - app created this device</div>
-  <div class="legend-row"><span class="swatch sw-dot" style="background:#5c6bc0"></span><span class="line" style="border-color:#5c6bc0"></span>Has component - device-owned component of a parent device (e.g. Shelly, Bond, a Matter bridge)</div>
-  <div class="legend-row"><span class="line" style="border-color:#999"></span>Connector - a Hub Variable and its connector device hold the same value</div>
-  <div class="legend-row"><span class="line" style="border-color:#4fb3a9"></span>Write - rule sets a Hub or Local Variable's value</div>
-  <div class="legend-row"><span class="line" style="border-color:#8fd6cc"></span>Read - rule uses a Hub or Local Variable in its decoded logic</div>
-  <div class="legend-row"><span class="line" style="border-color:#d9534f"></span>Runs - rule runs another rule's actions</div>
-  <div class="legend-row"><span class="line" style="border-color:#d9534f; border-top-style:dashed"></span>Cancel timed actions - rule cancels another rule's pending Wait/Delay</div>
-  <div class="legend-row"><span class="line" style="border-color:#d9534f; border-top-style:dotted"></span>Private Boolean - rule sets another rule's Private Boolean</div>
-  <div class="legend-row"><span class="line ln-pat ln-dashdot" style="color:#d9534f"></span>Pause / resume - rule pauses or resumes another rule (focus the rule to see which)</div>
-  <div class="legend-row"><span class="line ln-pat ln-thick" style="border-color:#cfd8dc; background:repeating-linear-gradient(to right,#cfd8dc 0 6px,transparent 6px 9px)"></span>Depends on - needed all the time</div>
-  <div class="legend-row"><span class="line ln-pat" style="background:repeating-linear-gradient(to right,#cfd8dc 0 2px,transparent 2px 7px)"></span>Depends on - needed only to set up, manage or find devices</div>
+  <div id="legendFullEdges"></div>
   <div class="note">Arrows follow the flow: triggers and constraints point into the app, actions and owned devices point out of it.</div>
   <div class="note">Focus one app to colour its devices by role. A device holding two roles in one app gets two edges, and is coloured by the more significant one.</div>
 </div></div>
@@ -19011,7 +18996,7 @@ if (typeof window.vis === 'undefined') {
     <div class="toolRailRow"><button id="roomPlanBtn" type="button" title="Arrange rooms and drag devices between them, then apply the batch">Room Manager</button><button id="exportBtn" type="button" title="Download the whole map as JSON, for an AI or other tool to read">AI Friendly Export</button></div>
     <button id="migrationReportBtn" type="button" title="Rate every webCoRE piston for Rule Machine and Visual Rule Builder">webCoRE Migration Assessment</button>
     <button id="rmCoverageBtn" type="button" title="Check every Rule Machine rule on this hub against what the HAI rule engine can do">HAI RM5 Coverage</button>
-    <button id="releaseActivityBtn" type="button" style="background:#81BC00; color:#121214; border-color:#5c8500;" title="Preview Hubitat release activity from Community Utilities">Hubitat Release Activity</button>
+    <button id="releaseActivityBtn" type="button" title="Preview Hubitat release activity from Community Utilities">Hubitat Release Activity</button>
     <button id="communityUtilitiesBtn" type="button" style="background:#81BC00; color:#121214; border-color:#5c8500;" title="Open the Hubitat Community Utilities site in a new tab">Community Utilities &#8599;</button>
     <button id="exitMapBtn" type="button" title="Return to this app's settings screen">Exit Map</button>
   </div>
@@ -19132,6 +19117,12 @@ const LEGEND_EDGE_ROWS = [
 // directly and every group row vanished, whole-hub view included. Edges are
 // fine read live - the edge styling map explicitly keeps kind/crit in its
 // output object.
+// The full legend's relationship rows are the same rows the compact legend picks from (2.4.65 stranger pass: the two had
+// drifted apart, so the compact one was not a subset of the full one). Filled once, at load.
+(function () {
+  const el = document.getElementById('legendFullEdges');
+  if (el) el.innerHTML = LEGEND_EDGE_ROWS.map(function (r) { return '<div class="legend-row">' + r.html + '</div>'; }).join('');
+})();
 function updateCompactLegend(nodeList) {
   const el = document.getElementById('legendCompactBody');
   if (!el) return;
@@ -23942,7 +23933,7 @@ function buildInsights() {
   // --- Assemble ------------------------------------------------------------
   const cards = [
     { key: 'attention', label: GUIDE.categories.attention.label, count: attentionCount },
-    { key: 'review', label: 'Shared control', count: reviewCount },
+    { key: 'review', label: GUIDE.categories.review.label, count: reviewCount },
     { key: 'cleanup', label: GUIDE.categories.cleanup.label, count: cleanupCount },
     { key: 'normal', label: GUIDE.categories.normal.label, count: normalCount }
   ];
@@ -26528,8 +26519,8 @@ document.getElementById('legendPanelClose').addEventListener('click', function (
   if (dismissed) return;
   const hint = document.createElement('div');
   hint.id = 'hint';
-  hint.innerHTML = '<b>Start here</b><br>' +
-    'This is every app, device, variable and external system on your hub at once, so it looks busy - that is expected.<br><br>' +
+  hint.innerHTML = '<b>Welcome</b><br>' +
+    'This is every app, device, variable and external system on your hub at once.<br><br>' +
     '<b>Click any node</b> to drill in, or use Quick Search or the dropdowns above to jump straight to an app, device or variable. Click a rule and you also get a flowchart of how it works. Click one of its devices to see everything else touching that device.<br><br>' +
     '<b>Other panels:</b> Insights (a health check for the whole map), External systems, Pivot tables, Device icons, Hubitat release activity.<br><br>' +
     'Take your time to explore.' +
