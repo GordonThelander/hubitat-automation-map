@@ -405,7 +405,7 @@ check('webCoRE pistons are not called inert and UI and export disclose device co
     assert source.contains("n.appType === 'webCoRE Piston' ? (n.webcoreDeviceRelationshipCoverage || 'none')")
     assert source.contains("n.appType === 'webCoRE' ? 'parent-permissions-omitted'")
     assert source.contains('<b>Your map contains:</b>')
-    assert source.contains('including ${inert} freestanding apps')
+    assert source.contains('including ${inert} apps that stand alone, linked to nothing')
     // The Beta caveat went in c9abbb2 when webCoRE decoding left Beta, and the
     // disclosure moved into the export limitations, where it is far more
     // specific. Guard the disclosure, not the retired sentence.

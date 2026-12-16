@@ -193,8 +193,12 @@ check('the Full legend lists connector synchronisation too, not only the compact
     const start = source.indexOf('<div id="legendPanel">');
     const full = source.slice(start, source.indexOf('</div></div>', start + 1000) > 0 ? source.indexOf('\n</div>', start) : start + 20000);
     assert(start >= 0, 'Full legend markup not found');
-    assert(full.indexOf('<div class="legend-row"><span class="line" style="border-color:#999"></span>Connector - a Hub Variable and its connector device hold the same value</div>') >= 0,
-        'Full legend has no Connector row');
+    // 2.4.66: the full legend's relationship rows are built from LEGEND_EDGE_ROWS, the list the compact legend picks
+    // from, so the Connector row must be in that list and the full legend must be filled from it.
+    assert(full.indexOf('<div id="legendFullEdges"></div>') >= 0, 'Full legend has no relationship rows');
+    assert(source.indexOf("el.innerHTML = LEGEND_EDGE_ROWS.map(") >= 0, 'Full legend is not filled from LEGEND_EDGE_ROWS');
+    const rows = source.slice(source.indexOf('const LEGEND_EDGE_ROWS = ['), source.indexOf('];', source.indexOf('const LEGEND_EDGE_ROWS = [')));
+    assert(rows.indexOf("Connector - a Hub Variable and its connector device hold the same value") >= 0, 'Full legend has no Connector row');
 });
 
 // ---- B and C ---------------------------------------------------------------------------
