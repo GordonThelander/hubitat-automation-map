@@ -18130,7 +18130,7 @@ if (typeof window.vis === 'undefined') {
   /* 14px, matching #legendPanel's own explicit base - Gordon flagged the
      compact and full legend reading at two different sizes live. Both are
      now anchored to the same value rather than each picking its own. */
-  #legend { position:absolute; top:55px; left:10px; z-index:8500; background:rgba(0,0,0,0.55); padding:10px 14px; border-radius:14px; font-size:14px; width:var(--leftColWidth); box-sizing:border-box; max-height:calc(100vh - 70px); overflow-y:auto; }
+  #legend { position:absolute; top:55px; left:10px; z-index:19; background:rgba(0,0,0,0.55); padding:10px 14px; border-radius:14px; font-size:14px; width:var(--leftColWidth); box-sizing:border-box; max-height:calc(100vh - 70px); overflow-y:auto; }
   /* z-index:9000, not 10 - the .cb-popup fix (z-index:9000 on the popup
      itself) turned out not to be the real fix. CSS stacking is
      hierarchical: a child's z-index only wins WITHIN its own ancestor's
@@ -18577,7 +18577,8 @@ if (typeof window.vis === 'undefined') {
   #decodeCoverageCard .dcCaution { color:#d9a441; }
   #decodeCoverageCard .dcPartial { font-weight:700; margin:4px 0; }
   /* Migration assessment card (v2.3.1): collapsed to a header and two ratings, expands on click. */
-  /* Above every panel (panelTopZ climbs from 20), below the legend (8500) and the control rail (9000). */
+  /* Above every panel (panelTopZ climbs from 20), below the control rail (9000). The legend sits under the panels (19,
+     2.4.65): a panel is what the person just opened, the legend is always there. */
   #migrationCard { position:absolute; top:12px; left:50%; transform:translateX(-50%); z-index:8000; width:340px; max-width:calc(100vw - 32px); max-height:calc(100vh - 40px); overflow-y:auto; border-radius:10px; border:2px solid #c2185b; background:rgba(4,20,27,0.96); box-shadow:0 4px 18px rgba(0,0,0,0.45); box-sizing:border-box; font-size:14px; }
   #migrationCard .maBody li { margin:2px 0; }
   #migrationCard .maScale { display:grid; grid-template-columns:auto 1fr; gap:4px 8px; align-items:center; font-size:0.85em; }
@@ -20500,7 +20501,7 @@ function loadMermaid() {
     // 14px is the settled middle: still under mermaid's default, still legible.
     // The page's own typeface and left-aligned lines (HAM stranger pass, 16 Dec 2026): mermaid's default font differed from
     // every other word on the page, and its centred labels made each bullet line start at a different place.
-    mermaid.initialize({ startOnLoad: false, theme: 'dark', flowchart: { useMaxWidth: false, htmlLabels: true }, themeVariables: { fontSize: '14px', fontFamily: 'Mulish, ui-sans-serif, system-ui, sans-serif' } });
+    mermaid.initialize({ startOnLoad: false, theme: 'dark', flowchart: { useMaxWidth: false, htmlLabels: true, rankSpacing: 18, nodeSpacing: 24 }, themeVariables: { fontSize: '14px', fontFamily: 'Mulish, ui-sans-serif, system-ui, sans-serif' } });
   });
   return mermaidReady;
 }
@@ -20615,7 +20616,7 @@ function mermaidFor(steps) {
       }
       // Diamonds grow in BOTH dimensions with their text, so they are wrapped
       // harder than boxes to stop one long condition dominating the diagram.
-      const id = emit('diamond', wrap(mermaidEscape(s.cond || s.label), 30), 'cond');
+      const id = emit('hex', wrap(mermaidEscape(s.cond || s.label), 30), 'cond');
       connect(id);
       if (s.ctrl === 'if') stack.push({ branchTails: [], pendingFalse: [] });
       if (stack.length) stack[stack.length - 1].pendingFalse = [{ id: id, label: 'no' }];
@@ -20731,17 +20732,9 @@ function sizeModernPanel(panel) {
   const controlsRect = controlsEl ? controlsEl.getBoundingClientRect() : null;
   const gap = 14;
   const left = 10;
-  // Classic-mode #flow is the one panel that opens with the legend still
-  // visible beside it (syncLegendVisibility), so status-bar-only positioning
-  // put it directly on top of the legend - same left:10px corner, same
-  // area, legend simply painted underneath. Give it the legend's actual
-  // bottom edge too (rect stays accurate even mid-transition, since
-  // visibility:hidden still lays the legend out) so it opens below the
-  // legend instead of over it, whatever the legend's current content height.
-  const legendEl = document.getElementById('legend');
-  const isFlowClassic = panel === flowPanel && !panel.classList.contains('modernPanelLarge');
-  const legendBottom = (isFlowClassic && legendEl) ? legendEl.getBoundingClientRect().bottom : 0;
-  const top = Math.max(statusRect ? statusRect.bottom : 45, legendBottom) + gap;
+  // 2.4.65 (Gordon, 16 Dec 2026): the flow panel opens just under the status bar, over the legend, which now sits
+  // beneath every panel. Below the legend it lost a third of the screen, and a long rule did not fit.
+  const top = (statusRect ? statusRect.bottom : 45) + gap;
   panel.style.left = left + 'px';
   panel.style.top = top + 'px';
   // A large panel keeps a fixed height: it is a full-area workspace and should
