@@ -18296,7 +18296,7 @@ if (typeof window.vis === 'undefined') {
   #nodeMenu a:hover, #nodeMenu button:hover, #nodeMenu a:focus, #nodeMenu button:focus {
               background:rgba(255,255,255,0.10); outline:none; }
   #nodeMenu .nodeMenuNote { padding:7px 12px; color:#9fb6bf; font-size:12px; }
-  #hubTip { position:fixed; left:50%; bottom:26px; transform:translateX(-50%); z-index:70;
+  #hubTip { position:fixed; left:50%; bottom:26px; transform:translateX(-50%); z-index:19;
             width:min(92vw,430px); max-height:70vh; overflow:auto; box-sizing:border-box;
             background:rgba(4,20,27,0.98); border:1px solid rgba(255,255,255,0.16); border-radius:8px;
             box-shadow:0 8px 32px rgba(0,0,0,0.6); padding:16px 18px 14px 18px; font-size:13px; color:#e8f3f6; }
@@ -22168,7 +22168,13 @@ function rmcRender() {
     box.innerHTML = html;
     return;
   }
-  html += '<h4>2. Requirements detected in your ' + extEsc(String(s.rules)) + ' Rule Machine rules</h4>';
+  // No Rule Machine rules: said so, not "your 0 Rule Machine rules" (HAM walkthrough of 2.4.65).
+  if (!Number(s.rules)) {
+    html += '<h4>2. Your Rule Machine rules</h4><p class="sub">The last scan found no Rule Machine rules on this hub.</p>';
+    box.innerHTML = html;
+    return;
+  }
+  html += '<h4>2. Requirements detected in your ' + extEsc(String(s.rules)) + ' Rule Machine rule' + (Number(s.rules) === 1 ? '' : 's') + '</h4>';
   html += '<p class="sub">This compares the requirements detected in your rules with ' + extEsc(engName) +
     ' capabilities. It does not mean your rules have been converted or tested in HAI.</p>';
   if (rmCats.length) {
@@ -22577,7 +22583,8 @@ function mrRenderPistons() {
         JSON.stringify((r.body.hai || {}).blockers || [])).toLowerCase().indexOf(text) !== -1);
   });
   let h = '<p class="sub">Every webCoRE piston on this hub, rated for three engines from one equivalence table. The HAI-1 column rates each webCoRE construct against what HAI-1 publishes it can do, held to the capability statuses it publishes now; where HAI-1 does something a different way, the reason says how. It is Automation Map reading the capabilities HAI-1 publishes, not something measured here. The level is an effort estimate of how directly a piston maps. A behaviour difference that only causes an extra run is a warning when the piston only uses fixed-value commands, and rework otherwise. Automatic conversion potential means every part of the piston is one that automated conversion tooling has been proven to handle. Automation Map does not convert pistons itself. Use the arrow beside a piston name to see why it is rated as it is.</p>';
-  if (!pistons.length) return h + '<p>No webCoRE pistons were found in the last scan.</p>';
+  // The fact first when there is nothing to rate (HAM walkthrough of 2.4.65: 160 words of caveats came before it).
+  if (!pistons.length) return '<p>No webCoRE pistons were found in the last scan.</p>';
   h += MR.running ? '<p class="mrProgress">Assessing ' + extEsc(MR.results.length) + ' of ' + extEsc(pistons.length) + ' pistons...</p>' : '';
   h += '<div class="mrRefresh">' +
     '<button type="button" class="rowbtn" id="mrRerun"' + (MR.running ? ' disabled' : '') + '>Refresh Scan</button>' +
