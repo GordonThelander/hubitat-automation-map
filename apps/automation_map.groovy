@@ -79,7 +79,7 @@ import java.security.MessageDigest
 // otherwise show up as an app referencing every device on the hub, and the
 // release would do the same from the dev copy's point of view.
 @Field static final String APP_FAMILY = 'Automation Map'
-@Field static final String APP_VERSION = '2.4.63'
+@Field static final String APP_VERSION = '2.4.64'
 // Production-build profile (backlog item 16 / production_build_methodology.md
 // phase 2). BUILD_CHANNEL is substituted to 'production' by the generated
 // production candidate; every intentional Dev/production behaviour
@@ -862,14 +862,15 @@ Map main() {
                 // what put a corruption warning on a healthy first scan.
                 boolean graphStale = graphIsStale() && !scanActive && !scanProgressIsLive()
                 if (!scanActive && !graphStale && graphData()) {
+                    String mapUrl = "${getLocalURL('automation-map.html')}&scan=${state.scanHeartbeat ?: 0}".toString()
                     paragraph '''<style type="text/css">
 a.hrefElem[href*="automation-map.html"] { background:#81BC00 !important; border-color:#5c8500 !important; }
 a.hrefElem[href*="automation-map.html"], a.hrefElem[href*="automation-map.html"] span { color:#121214 !important; }
-</style>'''
+</style>''' + mapFocusRedirectScript(mapUrl)
                     href(
                         name: 'mapLink', title: 'View Automation Map',
                         description: 'Open the relationship graph',
-                        url: "${getLocalURL('automation-map.html')}&scan=${state.scanHeartbeat ?: 0}",
+                        url: mapUrl,
                         style: 'embedded', state: 'complete', required: false,
                    )
                 }
@@ -16360,6 +16361,25 @@ String getCloudURL(String fileName) {
     return "${fullApiServerUrl}/${fileName}?access_token=${state.accessToken}"
 }
 
+// HAI's "See the flow" (2.4.64). HAI links to this app's own settings page, /installedapp/configure/<id>#focus=<node
+// id>: the hub's login guards it, it works through Remote Access, and HAI never holds this app's access token. When the
+// page is opened that way and the map link is offered, the browser goes straight on to the map with focus=<node id>,
+// which opens the map on that node (see LINKED_FOCUS in the map page). The fragment never reaches the hub. While the map
+// is not offered (a scan running, a stale map) the script is not on the page, so the page and its reason show instead.
+// location.replace, so Back from the map returns to whatever opened this page, not to this page.
+// Hub cost: none beyond building this string on a page open; nothing is read or written.
+String mapFocusRedirectScript(String mapUrl) {
+    return """<script type="text/javascript">
+(function () {
+  var id = null;
+  (location.hash || '').replace('#', '').split('&').forEach(function (p) { if (p.indexOf('focus=') === 0) id = p.substring(6); });
+  if (!id) return;
+  try { id = decodeURIComponent(id); } catch (e) { return; }
+  location.replace(${JsonOutput.toJson(mapUrl)} + '&focus=' + encodeURIComponent(id));
+})();
+</script>""".toString()
+}
+
 // ===================================================================================================================
 // Map page
 // ===================================================================================================================
@@ -20089,10 +20109,20 @@ settle(true);
 // this one programmatic call - without it, opening the map would silently
 // push a second, identical history entry right after the page's own base
 // entry, so the first Back press after opening would appear to do nothing.
+// HAI's "See the flow" (2.4.64): opened with focus=<node id> in its address (by
+// way of the settings page, mapFocusRedirectScript), the map opens on that node
+// with its panel, in place of the whole-map redraw below - one rebuild, not two
+// back to back. An id this map does not hold (a rule added since the last scan,
+// a mistyped link) opens the whole map as usual. Once only: Back afterwards
+// returns to the whole map through the ordinary history entries.
+const LINKED_FOCUS = (function () {
+  try { return new URLSearchParams(location.search).get('focus') || null; } catch (e) { return null; }
+})();
 network.once('stabilizationIterationsDone', function () {
   setTimeout(function () {
     // A focus picked before the first settle finished is kept, not reset.
     if (currentFocus()) return;
+    if (LINKED_FOCUS && focusNode(LINKED_FOCUS)) return;
     poppingHistory = true;
     exitToWholeMap();
     poppingHistory = false;
