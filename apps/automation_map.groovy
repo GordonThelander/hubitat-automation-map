@@ -14685,11 +14685,11 @@ void mergeHaiFeed(Map feed, Map<String, Map> nodes, List<Map> edges, Map flows, 
                 // name, the feed's name is used, drawn as a feed-only HAI rule is. A scanned name that still holds it
                 // ("[HAI] <name> (child of ...)") is left exactly as it is.
                 String feedLabel = "${n.label ?: ''}".trim()
-                // Compared as letters and digits only, and on the first 60 of them: the hub's app label collapses spaces,
+                // Compared as letters and digits only, and on the first 40 of them: the hub's app label collapses spaces,
                 // replaces < and > and cuts a long name, so a raw comparison would rename rules the scan got right.
                 Closure plain = { Object t -> "${t ?: ''}".toLowerCase().replaceAll(/[^a-z0-9]/, '') }
                 String want = plain(feedLabel)
-                if (want.length() > 60) want = want.substring(0, 60)
+                if (want.length() > 40) want = want.substring(0, 40)
                 if (want && !plain(nodes[id].name).contains(want)) {
                     Map fresh = nodeEntry(id, feedLabel, 'app', 'HAI rule')
                     ['label', 'draw', 'title', 'name'].each { String f -> nodes[id][f] = fresh[f] }
