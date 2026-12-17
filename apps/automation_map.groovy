@@ -14728,9 +14728,6 @@ void mergeHaiFeed(Map feed, Map<String, Map> nodes, List<Map> edges, Map flows, 
             String ownerLabel = (nodes[owner]?.title ?: owner) as String
             nodes[id] = nodeEntry(id, "${n.label ?: id.substring(cut + 1)}", 'localVariable', "Local Variable in ${ownerLabel}")
             nodes[id].ownerAppId = owner
-        } else if (group == 'hubVariable' && id.length() > 1) {
-            // A hub variable a HAI rule uses that the hub's variable list did not give this scan.
-            nodes[id] = nodeEntry(id, "${n.label ?: id.substring(1)}", 'hubVariable')
         } else if (group == 'device' && id.length() > 1) {
             // Only reached for a device the device phase did not see, which
             // means the two disagree about the hub. Draw it plainly rather
@@ -26341,7 +26338,7 @@ function buildExportPayload(ext, icons, failedFetches, migrationRatings) {
         name: nameOf[n.id],
         ownerAppId: n.ownerAppId || null,
         ownerAppName: n.ownerAppId ? (nameOf[n.ownerAppId] || null) : null,
-        engine: (owner && owner.appType === 'webCoRE Piston') ? 'webCoRE' : 'Rule Machine',
+        engine: (owner && owner.appType === 'webCoRE Piston') ? 'webCoRE' : (owner && owner.engine === 'HAI') ? 'HAI' : 'Rule Machine',
         variableType: n.variableType || null,
         engineVariableType: n.engineVariableType || null,
         unreferenced: !!n.unreferencedLocal
