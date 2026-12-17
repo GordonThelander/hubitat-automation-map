@@ -1,3 +1,11 @@
+v2.4.69: Hubitat Automation Map (HAM) shows how your installed Hubitat apps, rules and devices connect in an interactive graph you can explore, search and export.
+
+Changes since v2.4.66:
+
+* A HAI optimisation release: rules from the HAI Rule Engine are now handled throughout the map as rules of any other engine are.
+
+After upgrading: no new scan is needed.
+
 v2.4.66: Hubitat Automation Map (HAM) shows how your installed Hubitat apps, rules and devices connect in an interactive graph you can explore, search and export.
 
 Changes since v2.4.61:
