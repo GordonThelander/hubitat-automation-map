@@ -16,11 +16,11 @@
  * the License.
  *
  * GENERATED FILE - do not edit directly. Produced by the production-profile
- * builder from the annotated Dev source at commit 63d085d470e433ca7801966479bc23b00cf0ccb6; developer
+ * builder from the annotated Dev source at commit 043a111ea3b5adc5e6812ae29d6b45c92eac20f1; developer
  * comments and Dev-only build markers are not present in this file.
  *
  * Canonical annotated source:
- * https://github.com/GordonThelander/hubitat-automation-map/blob/63d085d470e433ca7801966479bc23b00cf0ccb6/apps/automation_map.groovy
+ * https://github.com/GordonThelander/hubitat-automation-map/blob/043a111ea3b5adc5e6812ae29d6b45c92eac20f1/apps/automation_map.groovy
  */
 import groovy.transform.Field
 import groovy.json.JsonOutput
@@ -36,7 +36,7 @@ import java.security.MessageDigest
 
 
 @Field static final String APP_FAMILY = 'Automation Map'
-@Field static final String APP_VERSION = '2.4.66'
+@Field static final String APP_VERSION = '2.4.69'
 
 
 
@@ -2118,7 +2118,7 @@ String compatibilitySummary(Map graph) {
     if (inert > 0) s << ", including ${inert} apps that stand alone, linked to nothing"
     s << "."
     String haiNote = haiParentInstalled() ? '' : ' (not installed)'
-    s << "<br><span style='opacity:0.75'>Flow diagrams are drawn for Rule Machine 5.1, Visual Rule Builder 2.0, Experimental HAI Rule Engine${haiNote}, webCoRE pistons, Notifier as well as hub and local variables.</span>"
+    s << "<br><span style='opacity:0.75'>Flow diagrams are drawn for HAI Rule Engine${haiNote}, Rule Machine 5.1, Visual Rule Builder 2.0, webCoRE pistons, Notifier as well as hub and local variables.</span>"
     s << haiCoverageSummary(graph)
     return s.toString()
 }
@@ -14637,6 +14637,20 @@ void mergeHaiFeed(Map feed, Map<String, Map> nodes, List<Map> edges, Map flows, 
             
             if (group == 'app') {
                 nodes[id].engine = 'HAI'
+                
+                
+                
+                
+                String feedLabel = "${n.label ?: ''}".trim()
+                
+                
+                Closure plain = { Object t -> "${t ?: ''}".toLowerCase().replaceAll(/[^a-z0-9]/, '') }
+                String want = plain(feedLabel)
+                if (want.length() > 40) want = want.substring(0, 40)
+                if (want && !plain(nodes[id].name).contains(want)) {
+                    Map fresh = nodeEntry(id, feedLabel, 'app', 'HAI rule')
+                    ['label', 'draw', 'title', 'name'].each { String f -> nodes[id][f] = fresh[f] }
+                }
                 if (n.url) nodes[id].engineUrl = "${n.url}"
                 
                 
@@ -14675,6 +14689,16 @@ void mergeHaiFeed(Map feed, Map<String, Map> nodes, List<Map> edges, Map flows, 
             if (n.url) nodes[id].engineUrl = "${n.url}"
             if (disabled) nodes[id].disabled = true
             if (status == 'paused') nodes[id].paused = true
+        } else if (group == 'localVariable') {
+            
+            
+            
+            int cut = id.lastIndexOf(':')
+            if (cut <= 0 || id.substring(cut + 1) == 'privateBoolean') return
+            String owner = id.substring(0, cut)
+            String ownerLabel = (nodes[owner]?.title ?: owner) as String
+            nodes[id] = nodeEntry(id, "${n.label ?: id.substring(cut + 1)}", 'localVariable', "Local Variable in ${ownerLabel}")
+            nodes[id].ownerAppId = owner
         } else if (group == 'device' && id.length() > 1) {
             
             
@@ -19244,8 +19268,15 @@ function isRuleNode(n) {
 function hasRuleSteps(n) {
   return isRuleNode(n) || !!(n && n.appType && (n.appType.indexOf('Visual Rule') === 0 || n.appType === 'Notifier'));
 }
+// A rule of any engine this map knows: Rule Machine, and HAI's rules (2.4.67). HAI's arrive from its feed with their
+// steps already drawn, so they are rules for every list and pivot here but not for hasRuleSteps above, which means
+// "steps Automation Map decodes itself". engine is 'HAI' both on a rule the scan found as a HAI Rule Container child
+// and on one only the feed listed (mergeHaiFeed); the scan's appType differs between those two, the engine does not.
+function isEngineRuleNode(n) {
+  return isRuleNode(n) || !!(n && n.engine === 'HAI');
+}
 function isVariableAutomationNode(n) {
-  return isRuleNode(n) || !!(n && n.appType === 'webCoRE Piston');
+  return isEngineRuleNode(n) || !!(n && n.appType === 'webCoRE Piston');
 }
 
 function pivotRows(rowGroup, colGroup, kinds, opts) {
@@ -19270,8 +19301,8 @@ function pivotRows(rowGroup, colGroup, kinds, opts) {
     } else {
       return;
     }
-    if (opts.ruleRows && !isRuleNode(rowNode)) return;
-    if (opts.ruleCols && !isRuleNode(colNode)) return;
+    if (opts.ruleRows && !isEngineRuleNode(rowNode)) return;
+    if (opts.ruleCols && !isEngineRuleNode(colNode)) return;
     if (opts.variableAutomationRows && !isVariableAutomationNode(rowNode)) return;
     if (opts.variableAutomationCols && !isVariableAutomationNode(colNode)) return;
     if (!groups[rowId]) groups[rowId] = [];
@@ -19280,7 +19311,7 @@ function pivotRows(rowGroup, colGroup, kinds, opts) {
   });
 
   let typed = ALL_NODES.filter(function (n) { return n.group === rowGroup; });
-  if (opts.ruleRows) typed = typed.filter(isRuleNode);
+  if (opts.ruleRows) typed = typed.filter(isEngineRuleNode);
   if (opts.variableAutomationRows) typed = typed.filter(isVariableAutomationNode);
   const rows = typed.map(function (n) {
     const targets = (groups[n.id] || []).slice().sort(function (a, b) { return a.title.localeCompare(b.title); });
@@ -26278,7 +26309,7 @@ function buildExportPayload(ext, icons, failedFetches, migrationRatings) {
         name: nameOf[n.id],
         ownerAppId: n.ownerAppId || null,
         ownerAppName: n.ownerAppId ? (nameOf[n.ownerAppId] || null) : null,
-        engine: (owner && owner.appType === 'webCoRE Piston') ? 'webCoRE' : 'Rule Machine',
+        engine: (owner && owner.appType === 'webCoRE Piston') ? 'webCoRE' : (owner && owner.engine === 'HAI') ? 'HAI' : 'Rule Machine',
         variableType: n.variableType || null,
         engineVariableType: n.engineVariableType || null,
         unreferenced: !!n.unreferencedLocal
