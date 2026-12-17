@@ -79,7 +79,7 @@ import java.security.MessageDigest
 // otherwise show up as an app referencing every device on the hub, and the
 // release would do the same from the dev copy's point of view.
 @Field static final String APP_FAMILY = 'Automation Map'
-@Field static final String APP_VERSION = '2.4.66'
+@Field static final String APP_VERSION = '2.4.67'
 // Production-build profile (backlog item 16 / production_build_methodology.md
 // phase 2). BUILD_CHANNEL is substituted to 'production' by the generated
 // production candidate; every intentional Dev/production behaviour
@@ -14718,6 +14718,19 @@ void mergeHaiFeed(Map feed, Map<String, Map> nodes, List<Map> edges, Map flows, 
             if (n.url) nodes[id].engineUrl = "${n.url}"
             if (disabled) nodes[id].disabled = true
             if (status == 'paused') nodes[id].paused = true
+        } else if (group == 'localVariable') {
+            // A HAI rule's own variable (2.4.67), id "<rule node id>:<name>", drawn as a Rule Machine local is. Its
+            // Private Boolean is left out, as Rule Machine's is: the map shows a Private Boolean as the rule-to-rule
+            // "sets Private Boolean" link, never as a local variable.
+            int cut = id.lastIndexOf(':')
+            if (cut <= 0 || id.substring(cut + 1) == 'privateBoolean') return
+            String owner = id.substring(0, cut)
+            String ownerLabel = (nodes[owner]?.title ?: owner) as String
+            nodes[id] = nodeEntry(id, "${n.label ?: id.substring(cut + 1)}", 'localVariable', "Local Variable in ${ownerLabel}")
+            nodes[id].ownerAppId = owner
+        } else if (group == 'hubVariable' && id.length() > 1) {
+            // A hub variable a HAI rule uses that the hub's variable list did not give this scan.
+            nodes[id] = nodeEntry(id, "${n.label ?: id.substring(1)}", 'hubVariable')
         } else if (group == 'device' && id.length() > 1) {
             // Only reached for a device the device phase did not see, which
             // means the two disagree about the hub. Draw it plainly rather
@@ -19287,8 +19300,15 @@ function isRuleNode(n) {
 function hasRuleSteps(n) {
   return isRuleNode(n) || !!(n && n.appType && (n.appType.indexOf('Visual Rule') === 0 || n.appType === 'Notifier'));
 }
+// A rule of any engine this map knows: Rule Machine, and HAI's rules (2.4.67). HAI's arrive from its feed with their
+// steps already drawn, so they are rules for every list and pivot here but not for hasRuleSteps above, which means
+// "steps Automation Map decodes itself". engine is 'HAI' both on a rule the scan found as a HAI Rule Container child
+// and on one only the feed listed (mergeHaiFeed); the scan's appType differs between those two, the engine does not.
+function isEngineRuleNode(n) {
+  return isRuleNode(n) || !!(n && n.engine === 'HAI');
+}
 function isVariableAutomationNode(n) {
-  return isRuleNode(n) || !!(n && n.appType === 'webCoRE Piston');
+  return isEngineRuleNode(n) || !!(n && n.appType === 'webCoRE Piston');
 }
 
 function pivotRows(rowGroup, colGroup, kinds, opts) {
@@ -19313,8 +19333,8 @@ function pivotRows(rowGroup, colGroup, kinds, opts) {
     } else {
       return;
     }
-    if (opts.ruleRows && !isRuleNode(rowNode)) return;
-    if (opts.ruleCols && !isRuleNode(colNode)) return;
+    if (opts.ruleRows && !isEngineRuleNode(rowNode)) return;
+    if (opts.ruleCols && !isEngineRuleNode(colNode)) return;
     if (opts.variableAutomationRows && !isVariableAutomationNode(rowNode)) return;
     if (opts.variableAutomationCols && !isVariableAutomationNode(colNode)) return;
     if (!groups[rowId]) groups[rowId] = [];
@@ -19323,7 +19343,7 @@ function pivotRows(rowGroup, colGroup, kinds, opts) {
   });
 
   let typed = ALL_NODES.filter(function (n) { return n.group === rowGroup; });
-  if (opts.ruleRows) typed = typed.filter(isRuleNode);
+  if (opts.ruleRows) typed = typed.filter(isEngineRuleNode);
   if (opts.variableAutomationRows) typed = typed.filter(isVariableAutomationNode);
   const rows = typed.map(function (n) {
     const targets = (groups[n.id] || []).slice().sort(function (a, b) { return a.title.localeCompare(b.title); });
