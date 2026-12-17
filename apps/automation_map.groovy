@@ -79,7 +79,7 @@ import java.security.MessageDigest
 // otherwise show up as an app referencing every device on the hub, and the
 // release would do the same from the dev copy's point of view.
 @Field static final String APP_FAMILY = 'Automation Map'
-@Field static final String APP_VERSION = '2.4.67'
+@Field static final String APP_VERSION = '2.4.68'
 // Production-build profile (backlog item 16 / production_build_methodology.md
 // phase 2). BUILD_CHANNEL is substituted to 'production' by the generated
 // production candidate; every intentional Dev/production behaviour
@@ -14680,6 +14680,20 @@ void mergeHaiFeed(Map feed, Map<String, Map> nodes, List<Map> edges, Map flows, 
             // tagged and pointed at their own page.
             if (group == 'app') {
                 nodes[id].engine = 'HAI'
+                // 2.4.68: a rule put into a container the last scan saw under another name (a spare container, a renamed
+                // rule) kept that old name until the next scan. When the scanned name no longer holds the rule's own
+                // name, the feed's name is used, drawn as a feed-only HAI rule is. A scanned name that still holds it
+                // ("[HAI] <name> (child of ...)") is left exactly as it is.
+                String feedLabel = "${n.label ?: ''}".trim()
+                // Compared as letters and digits only, and on the first 40 of them: the hub's app label collapses spaces,
+                // replaces < and > and cuts a long name, so a raw comparison would rename rules the scan got right.
+                Closure plain = { Object t -> "${t ?: ''}".toLowerCase().replaceAll(/[^a-z0-9]/, '') }
+                String want = plain(feedLabel)
+                if (want.length() > 40) want = want.substring(0, 40)
+                if (want && !plain(nodes[id].name).contains(want)) {
+                    Map fresh = nodeEntry(id, feedLabel, 'app', 'HAI rule')
+                    ['label', 'draw', 'title', 'name'].each { String f -> nodes[id][f] = fresh[f] }
+                }
                 if (n.url) nodes[id].engineUrl = "${n.url}"
                 // Flags, and since 2.4.58 the state word. This engine's rules are
                 // ordinary child apps, so the scan always finds them and
