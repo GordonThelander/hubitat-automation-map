@@ -673,7 +673,9 @@ try {
         'access_token=\[\^&\\\\s\]',
         "^\s*[a-z]+:\s*'\\[ue][0-9a-f]{4}'",
         'replace\(/\\\\r\?\\\\n/g',
-        "'\\\\ufeff'.*join\('\\\\r\\\\n'\)"
+        "'\\\\ufeff'.*join\('\\\\r\\\\n'\)",
+        "'[\[{]?\\\\n[\]}]?'",
+        "join\(',\\\\n'\)"
     )
 
     $suspectBackslashes = New-Object 'System.Collections.Generic.List[string]'
