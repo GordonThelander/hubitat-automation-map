@@ -10,12 +10,13 @@ already on 2.4.4 were offered nothing and new installs got different code under 
 
 Consistent means APP_VERSION in the app, the manifest's version, its app entry's version, and the start of its
 release notes all name the same version. Run by .github/workflows/release-guard.yml on every push and pull request
-to `dev`.
+to `dev`. With a base commit it also fails on any commit since then that carries an AI attribution line.
 """
 import json, pathlib, re, subprocess, sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 APP = 'apps/automation_map.groovy'
+ATTRIBUTION = re.compile(r'(?i)(co-authored-by:.*(claude|anthropic|codex|openai)|claude-session:|generated (with|by) \[?(claude|codex)|noreply@anthropic\.com)')
 VERSION = re.compile(r"^@Field static final String APP_VERSION = '([0-9.]+)'", re.M)
 
 
@@ -56,12 +57,33 @@ def main():
                                 'offered nothing, and a new install would get different code under the same '
                                 'number.' % (', '.join(changed.stdout.split()), head, was, was))
 
+    # No AI attribution in any commit reaching dev (Gordon, 22 Dec 2026: "I gave you very strict instructions not to do
+    # accreditation, yet you keep doing it on every fucking release. Stop it."). A setting can be overridden and a
+    # session can forget, so this is the part that holds.
+    if base and set(base) != {'0'}:
+        log = git('log', '--format=%H%n%B%n--END--', '%s..HEAD' % base)
+        if log.returncode != 0:
+            problems.append('cannot read the commits since %s: %s' % (base, log.stderr.strip()))
+        else:
+            sha = None
+            for line in log.stdout.splitlines():
+                if sha is None:
+                    sha = line.strip(); continue
+                if line == '--END--':
+                    sha = None; continue
+                if ATTRIBUTION.search(line):
+                    problems.append('commit %s carries AI attribution: %s' % (sha[:8], line.strip()[:100]))
+
     if problems:
         print('RELEASE GUARD:')
         for p in problems:
             print('  - ' + p)
-        print('Bump APP_VERSION, packageManifest.json version and apps[0].version together, and start the release '
-              'notes with the new version. Patch bumps for Dev builds are a standing permission (CLAUDE.md).')
+        if any('AI attribution' in p for p in problems):
+            print('Remove the attribution lines: rewrite the branch commits before merging, or squash-merge with an '
+                  'explicit message (CLAUDE.md, No AI attribution).')
+        if any('AI attribution' not in p for p in problems):
+            print('Bump APP_VERSION, packageManifest.json version and apps[0].version together, and start the release '
+                  'notes with the new version. Patch bumps for Dev builds are a standing permission (CLAUDE.md).')
         return 1
     print('release guard: %s, stated consistently%s' % (head, ' and raised for the app change' if base else ''))
     return 0
