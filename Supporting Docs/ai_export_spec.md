@@ -67,6 +67,9 @@ Within a schema version:
 
 A breaking change requires a new `exportSchemaVersion`.
 
+### File shape and absent fields (v2.4.71)
+From v2.4.71 (schema 14, additive): `fromName` and `toName` are written only when that id is not in the file's node lists (the value is then the id itself); otherwise look the id up. Throughout the file, a field whose value is null is left out, and an absent field means `null`. Empty arrays, objects and strings are still written, so `null` (could not be read) stays distinct from empty (none), as section 13 requires. The one exception is inside `ruleFlows`, where empty strings, arrays and objects are also left out and an absent one means none (a step's `cond`, `ruleTargets` and `references`). The file has one line per top-level key and per element of each top-level array. `summary` adds `edgeCountByRelationship`, `appCountByStatus` and `commandingAppCountByDevice` (distinct apps with an `action` edge to each device, keyed by device id).
+
 ## 5. Root object
 
 | Field | Type | Required | Meaning |
@@ -92,8 +95,8 @@ A breaking change requires a new `exportSchemaVersion`.
 | `edges` | object[] | yes | Relationships between nodes. |
 | `ruleFlows` | object[] | yes | Decoded rule logic where supported. |
 | `insights` | object | yes | Precomputed findings. |
-| `externalSystemDeclarations` | object[] or null | yes | User declarations, or `null` if the auxiliary fetch failed. |
-| `deviceIconOverrides` | object[] or null | yes | Non-default icon choices/notes, or `null` if the auxiliary fetch failed. |
+| `externalSystemDeclarations` | object[] or absent | yes | User declarations, or absent (meaning `null`) if the auxiliary fetch failed. |
+| `deviceIconOverrides` | object[] or absent | yes | Non-default icon choices/notes, or absent (meaning `null`) if the auxiliary fetch failed. |
 
 Unknown root fields must be ignored unless the consumer explicitly supports them.
 
@@ -236,6 +239,7 @@ represented; absence does not prove that no rule engine uses the variable.
 
 `fromName` and `toName` are convenience copies. Join on IDs.
 
+
 Relationship vocabulary:
 
 | Relationship | Meaning |
@@ -345,7 +349,7 @@ The arrays are authoritative if a mismatch is encountered.
 
 - `[]`: the endpoint was reached and there were no saved records.
 - non-empty array: the endpoint was reached and returned records.
-- `null`: the browser could not obtain that auxiliary dataset while exporting.
+- `null` (from v2.4.71, the field is absent): the browser could not obtain that auxiliary dataset while exporting.
 
 When either field is `null`, `limitations` must contain a generation-time warning. An AI must
 not describe `null` as “none configured.”
