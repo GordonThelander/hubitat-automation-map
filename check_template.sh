@@ -32,6 +32,8 @@
 #                         same double-escape reasoning as the line above
 #   replace(/\\r?\\n/g   JS-side newline cleanup in the comparison CSV
 #   '\\ufeff' / '\\r\\n'  JS-side CSV BOM and row separators
+#   '[\\n' ',\\n' '\\n]' '{\\n' '\\n}'  exportJsonLines' double-escaped newlines (the AI export's
+#                         one-line-per-record layout), same reasoning as join('\\n')
 #   key: '\uXXXX'        ICON_GLYPHS entries (device icon font codepoints) -
 #                         Groovy consuming \uXXXX and emitting the raw glyph
 #                         character is the INTENDED behaviour here, not a bug:
@@ -113,6 +115,7 @@ BAD=$(printf '%s\n' "$IN_TEMPLATE" \
   | grep -vE "[a-z]+: '.u[0-9a-f]{4}'" \
   | grep -v 'replace(/\\\\r?\\\\n/g' \
   | grep -v '\\\\ufeff' \
+  | grep -vE "'[[{]?\\\\\\\\n[]}]?'|join\\(',\\\\\\\\n'\\)" \
   || true)
 
 if [ -n "$BAD" ]; then
