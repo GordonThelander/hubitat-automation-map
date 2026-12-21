@@ -1,3 +1,15 @@
+v2.4.71: Hubitat Automation Map (HAM) shows how your installed Hubitat apps, rules and devices connect in an interactive graph you can explore, search and export.
+
+Changes since v2.4.69:
+
+* The AI friendly export is much smaller, about a third of its old size on a hub of about 300 devices, so an AI tool can read the whole file. It is still valid JSON.
+* Fields with no value are now left out rather than written as null. A link names its two ends only when they are not in the file's own lists of devices, apps and variables; otherwise look the id up.
+* The export's summary now counts links by kind, apps by status, and how many apps command each device, so an AI can quote the numbers rather than count them itself.
+* A much larger hub can still produce a file bigger than an AI tool reads in one go.
+* Thanks to hubitrep for raising the size of the export and for spotting stale names on links.
+
+After upgrading: no new scan is needed.
+
 v2.4.69: Hubitat Automation Map (HAM) shows how your installed Hubitat apps, rules and devices connect in an interactive graph you can explore, search and export.
 
 Changes since v2.4.66:
