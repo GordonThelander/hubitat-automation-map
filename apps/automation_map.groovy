@@ -79,7 +79,7 @@ import java.security.MessageDigest
 // otherwise show up as an app referencing every device on the hub, and the
 // release would do the same from the dev copy's point of view.
 @Field static final String APP_FAMILY = 'Automation Map'
-@Field static final String APP_VERSION = '2.4.70'
+@Field static final String APP_VERSION = '2.4.71'
 // Production-build profile (backlog item 16 / production_build_methodology.md
 // phase 2). BUILD_CHANNEL is substituted to 'production' by the generated
 // production candidate; every intentional Dev/production behaviour
@@ -25731,6 +25731,28 @@ function exportFilenameTimestamp(date) {
     pad(date.getHours()) + '-' + pad(date.getMinutes()) + '-' + pad(date.getSeconds());
 }
 
+// The AI-friendly export: compact values, one line per top-level key and one line per element of a top-level array.
+// Fully minified it was one 770 KB line, which an AI tool cut short part-way through; this keeps 99% of the saving
+// and the file is line-structured again (HAM's measurement, 22 Dec 2026). The output parses to the same object.
+function exportJsonLines(payload) {
+  const parts = [];
+  Object.keys(payload).forEach(function (k) {
+    const v = payload[k];
+    if (v === undefined || typeof v === 'function') return;
+    let out;
+    if (Array.isArray(v)) {
+      out = v.length === 0 ? '[]' : '[\\n' + v.map(function (e) {
+        const one = JSON.stringify(e);
+        return one === undefined ? 'null' : one;
+      }).join(',\\n') + '\\n]';
+    } else {
+      out = JSON.stringify(v);
+    }
+    parts.push(JSON.stringify(k) + ':' + out);
+  });
+  return '{\\n' + parts.join(',\\n') + '\\n}';
+}
+
 function exportJSON() {
   const btn = document.getElementById('exportBtn');
   const original = btn.textContent;
@@ -25747,7 +25769,7 @@ function exportJSON() {
     fetch(ICONS_URL, { cache: 'no-store', credentials: amFetchCreds(ICONS_URL) }).then(function (r) { return amHubJson(r); }).catch(function () { failedFetches.push('deviceIconOverrides'); return null; }),
     fetchMigrationRatings(btn, failedFetches)
   ]).then(function (results) {
-    const blob = new Blob([JSON.stringify(buildExportPayload(results[0], results[1], failedFetches, results[2]))], { type: 'text/plain;charset=utf-8' });
+    const blob = new Blob([exportJsonLines(buildExportPayload(results[0], results[1], failedFetches, results[2]))], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
