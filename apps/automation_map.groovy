@@ -25731,10 +25731,26 @@ function exportFilenameTimestamp(date) {
     pad(date.getHours()) + '-' + pad(date.getMinutes()) + '-' + pad(date.getSeconds());
 }
 
-// The AI-friendly export: compact values, one line per top-level key and one line per element of a top-level array.
+// The AI-friendly export: compact values with null fields left out, one line per top-level key and one line per
+// element of a top-level array.
 // Fully minified it was one 770 KB line, which an AI tool cut short part-way through; this keeps 99% of the saving
 // and the file is line-structured again (HAM's measurement, 22 Dec 2026). The output parses to the same object.
 function exportJsonLines(payload) {
+  // Fields whose value is null are left out, at every depth; an absent field reads as null (recommendedAiBehaviour).
+  // Empty text, lists and objects stay: the export tells null (could not be read) from empty (none), spec section 13.
+  // An element of a list is never removed, so positions keep their meaning.
+  function sparse(v) {
+    if (Array.isArray(v)) return v.map(function (e) { const x = sparse(e); return x === undefined ? null : x; });
+    if (v === null || typeof v !== 'object') return v;
+    const out = {};
+    Object.keys(v).forEach(function (k) {
+      const x = sparse(v[k]);
+      if (x === undefined || x === null || typeof x === 'function') return;
+      out[k] = x;
+    });
+    return out;
+  }
+  payload = sparse(payload);
   const parts = [];
   Object.keys(payload).forEach(function (k) {
     const v = payload[k];
@@ -26039,8 +26055,10 @@ function buildExportPayload(ext, icons, failedFetches, migrationRatings) {
   });
   const edges = ALL_EDGES.map(function (e) {
     return {
-      fromId: e.from, fromName: nameOf[e.from] || e.from,
-      toId: e.to, toName: nameOf[e.to] || e.to,
+      // v2.4.71: a name only when the id is not in this file's devices[]/apps[] or other node lists (it is then the id
+      // itself, as before); a resolvable id's name is that node's name, so repeating it on every edge only cost tokens.
+      fromId: e.from, fromName: nameOf[e.from] ? undefined : e.from,
+      toId: e.to, toName: nameOf[e.to] ? undefined : e.to,
       relationship: e.kind,
       direction: (e.kind === 'usesVar' || e.kind === 'deviceRead') ? 'unknown' : null,
       // Only meaningful for 'action' edges (can this app leave the device in
@@ -26231,6 +26249,20 @@ function buildExportPayload(ext, icons, failedFetches, migrationRatings) {
     // decoded flow now, but their locals still live in localVariables[] rather
     // than nested under ruleFlows[], so this stays computed from the nodes.
     localVariableCount: ALL_NODES.filter(function (n) { return n.group === 'localVariable'; }).length,
+    // v2.4.71: tallies an AI reader otherwise has to count by hand, which it got wrong every time it tried (HAM's
+    // measurement, 22 Dec 2026). Additive, so no schema bump.
+    edgeCountByRelationship: edges.reduce(function (m, e) { m[e.relationship] = (m[e.relationship] || 0) + 1; return m; }, {}),
+    appCountByStatus: apps.reduce(function (m, a) { m[a.status] = (m[a.status] || 0) + 1; return m; }, {}),
+    commandingAppCountByDevice: (function () {
+      const by = {};
+      edges.forEach(function (e) {
+        if (e.relationship !== 'action') return;
+        (by[e.toId] = by[e.toId] || {})[e.fromId] = true;
+      });
+      const out = {};
+      Object.keys(by).forEach(function (d) { out[d] = Object.keys(by[d]).length; });
+      return out;
+    })(),
     nonResolvedVariableReferenceCount: ruleFlows.reduce(function (sum, f) { return sum + (f.nonResolvedVariableReferences ? f.nonResolvedVariableReferences.length : 0); }, 0)
   };
   // What "apps[].hasDecodedFlow: false" can mean beyond "not a rule at
@@ -26269,7 +26301,7 @@ function buildExportPayload(ext, icons, failedFetches, migrationRatings) {
   // so a consumer reading externalSystemDeclarations/deviceIconOverrides in
   // isolation is told outright rather than misreading empty as confirmed-empty.
   (failedFetches || []).forEach(function (field) {
-    limitations.push('Could not reach the hub for ' + field + ' when this file was generated - it is null below, not confirmed empty. Re-run AI friendly export to try again.');
+    limitations.push('Could not reach the hub for ' + field + ' when this file was generated - it is missing below, not confirmed empty. Re-run AI friendly export to try again.');
   });
 
   // Additive field, not a breaking schema change - an older consumer that has
@@ -26282,6 +26314,8 @@ function buildExportPayload(ext, icons, failedFetches, migrationRatings) {
     'Identify the exportSchemaVersion and graphSchemaVersion of this file before interpreting anything else.',
     'Distinguish observed configuration facts from your own inferences, and say which is which.',
     'Cite node IDs alongside names wherever ambiguity could matter - names are not guaranteed unique.',
+    'A field that is absent means null: fields whose value is null are left out to keep the file small, while an empty list still means none. An edge names its ends only when an id is not in the node lists; otherwise look the id up.',
+    'Use the counts in summary (edgeCountByRelationship, appCountByStatus, commandingAppCountByDevice and the rest) rather than counting records yourself, and cite the field you took a count from.',
     'Qualify any conclusion built on a gap: scan.status other than complete, or a ruleFlows reference marked unresolved or ambiguous.',
     'Use edges for topology and ruleFlows for step-by-step rule logic - do not infer logic the export did not report.',
     'Treat a usesVar edge as direction unknown. It proves a saved webCoRE reference to an inventory-confirmed Hub Variable, never a read or write on its own.',
