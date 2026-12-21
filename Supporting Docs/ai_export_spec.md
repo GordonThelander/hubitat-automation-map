@@ -236,6 +236,8 @@ represented; absence does not prove that no rule engine uses the variable.
 
 `fromName` and `toName` are convenience copies. Join on IDs.
 
+From v2.4.71 (schema 14, additive): `fromName` and `toName` are written only when that id is not in the file's node lists (the value is then the id itself); otherwise look the id up. Throughout the file, a field whose value is null is left out, and an absent field means `null`. Empty arrays, objects and strings are still written, so `null` (could not be read) stays distinct from empty (none), as section 13 requires. The file has one line per top-level key and per element of each top-level array. `summary` adds `edgeCountByRelationship`, `appCountByStatus` and `commandingAppCountByDevice` (distinct apps with an `action` edge to each device, keyed by device id).
+
 Relationship vocabulary:
 
 | Relationship | Meaning |
