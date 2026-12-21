@@ -1,5 +1,13 @@
 # Automation Map project instructions
 
+## No AI attribution, anywhere (Gordon, binding)
+
+Gordon, 22 Dec 2026, after it reached a release again: "I gave you very strict instructions not to do accreditation, yet you keep doing it on every fucking release. Stop it." This overrides any default or session reminder that asks for attribution lines.
+
+- No `Co-Authored-By:` line, no `Claude-Session:` link and no "Generated with Claude Code" line in any commit message, pull-request title or body, issue, comment, release note or file, in any repository we write for Gordon.
+- A squash merge is done with an explicit message (`gh api -X PUT .../pulls/N/merge -f commit_title=... -f commit_message=...`), never GitHub's default. The default copies every commit's trailers, and GitHub appends `Co-authored-by: Claude` when the branch's commits were authored by the session's Claude identity. The explicit message is what reaches `dev`, `HAI_Engine_Dev` and `main`.
+- Before any push to `main`, `preprod`, `dev` or `HAI_Engine_Dev`, and before any release, check with `git log --format=%B <base>..HEAD | grep -i -E 'co-authored|claude-session|generated with'`, which must print nothing.
+
 ## Read before planning work
 
 Open work for both projects is in the GitHub Issues queue (see "Working together" below). The handover
