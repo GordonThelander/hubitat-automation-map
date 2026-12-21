@@ -25737,20 +25737,29 @@ function exportFilenameTimestamp(date) {
 // and the file is line-structured again (HAM's measurement, 22 Dec 2026). The output parses to the same object.
 function exportJsonLines(payload) {
   // Fields whose value is null are left out, at every depth; an absent field reads as null (recommendedAiBehaviour).
-  // Empty text, lists and objects stay: the export tells null (could not be read) from empty (none), spec section 13.
+  // Empty text, lists and objects stay, except inside ruleFlows: elsewhere the export tells null (could not be read)
+  // from empty (none), spec section 13, while a rule step's empty cond, ruleTargets or references means only "none"
+  // (HAM, 22 Dec 2026: about 4,400 tokens, enough to keep a 290-device hub's file under an AI tool's reading limit).
   // An element of a list is never removed, so positions keep their meaning.
-  function sparse(v) {
-    if (Array.isArray(v)) return v.map(function (e) { const x = sparse(e); return x === undefined ? null : x; });
+  function sparse(v, dropEmpty) {
+    if (Array.isArray(v)) return v.map(function (e) { const x = sparse(e, dropEmpty); return x === undefined ? null : x; });
     if (v === null || typeof v !== 'object') return v;
     const out = {};
     Object.keys(v).forEach(function (k) {
-      const x = sparse(v[k]);
+      const x = sparse(v[k], dropEmpty);
       if (x === undefined || x === null || typeof x === 'function') return;
+      if (dropEmpty && (x === '' || (Array.isArray(x) && x.length === 0) ||
+          (typeof x === 'object' && !Array.isArray(x) && Object.keys(x).length === 0))) return;
       out[k] = x;
     });
     return out;
   }
-  payload = sparse(payload);
+  const sparsed = {};
+  Object.keys(payload).forEach(function (k) {
+    const x = sparse(payload[k], k === 'ruleFlows');
+    if (x !== undefined && x !== null && typeof x !== 'function') sparsed[k] = x;
+  });
+  payload = sparsed;
   const parts = [];
   Object.keys(payload).forEach(function (k) {
     const v = payload[k];
@@ -26314,7 +26323,7 @@ function buildExportPayload(ext, icons, failedFetches, migrationRatings) {
     'Identify the exportSchemaVersion and graphSchemaVersion of this file before interpreting anything else.',
     'Distinguish observed configuration facts from your own inferences, and say which is which.',
     'Cite node IDs alongside names wherever ambiguity could matter - names are not guaranteed unique.',
-    'A field that is absent means null: fields whose value is null are left out to keep the file small, while an empty list still means none. An edge names its ends only when an id is not in the node lists; otherwise look the id up.',
+    'A field that is absent means null: fields whose value is null are left out to keep the file small, while an empty list still means none; inside ruleFlows, empty text and empty lists are left out too, and an absent one there means none. An edge names its ends only when an id is not in the node lists; otherwise look the id up.',
     'Use the counts in summary (edgeCountByRelationship, appCountByStatus, commandingAppCountByDevice and the rest) rather than counting records yourself, and cite the field you took a count from.',
     'Qualify any conclusion built on a gap: scan.status other than complete, or a ruleFlows reference marked unresolved or ambiguous.',
     'Use edges for topology and ruleFlows for step-by-step rule logic - do not infer logic the export did not report.',

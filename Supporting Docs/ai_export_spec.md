@@ -68,7 +68,7 @@ Within a schema version:
 A breaking change requires a new `exportSchemaVersion`.
 
 ### File shape and absent fields (v2.4.71)
-From v2.4.71 (schema 14, additive): `fromName` and `toName` are written only when that id is not in the file's node lists (the value is then the id itself); otherwise look the id up. Throughout the file, a field whose value is null is left out, and an absent field means `null`. Empty arrays, objects and strings are still written, so `null` (could not be read) stays distinct from empty (none), as section 13 requires. The file has one line per top-level key and per element of each top-level array. `summary` adds `edgeCountByRelationship`, `appCountByStatus` and `commandingAppCountByDevice` (distinct apps with an `action` edge to each device, keyed by device id).
+From v2.4.71 (schema 14, additive): `fromName` and `toName` are written only when that id is not in the file's node lists (the value is then the id itself); otherwise look the id up. Throughout the file, a field whose value is null is left out, and an absent field means `null`. Empty arrays, objects and strings are still written, so `null` (could not be read) stays distinct from empty (none), as section 13 requires. The one exception is inside `ruleFlows`, where empty strings, arrays and objects are also left out and an absent one means none (a step's `cond`, `ruleTargets` and `references`). The file has one line per top-level key and per element of each top-level array. `summary` adds `edgeCountByRelationship`, `appCountByStatus` and `commandingAppCountByDevice` (distinct apps with an `action` edge to each device, keyed by device id).
 
 ## 5. Root object
 
