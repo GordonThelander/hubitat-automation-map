@@ -4,8 +4,6 @@ Draws every installed app and device on your hub as an interactive graph, colour
 
 It answers questions the hub itself makes tedious: what does this rule really touch, which app keeps turning that light on, and what is this device even used for.
 
-> **Development channel:** This `dev` branch documents the current parallel test build. It installs as **Automation Map (Dev)** with separate settings and scan data. The production release remains on `main`. See the [changelog](CHANGELOG.md) for the complete development history.
-
 **It never commands a device or changes an automation.** No switch is flipped, no rule is edited, no app is altered. What it can change is where things live: the Room Manager assigns devices to rooms and creates, renames and deletes rooms. The hub can already do that a room at a time, from its own Rooms page; this does it across every room at once, with everything unallocated sitting beside every destination. Nothing reaches the hub until you press Apply, and a room change only ever alters that device's room, never the rest of its settings. Everything else you can edit is the app's own notes about your setup - device icon corrections and external system declarations.
 
 ## What you get
