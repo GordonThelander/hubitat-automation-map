@@ -1,0 +1,25 @@
+name: Private names
+
+# Gordon, 27 Dec 2026: "I want a hard rule that my devices never get into a backlog again". Fails any push or pull
+# request whose added lines contain a real name from his home. The list is the Actions secret HUB_PRIVATE_NAMES (one
+# name per line); it never lives in this repository and is never printed (CLAUDE.md).
+on:
+  push:
+  pull_request:
+
+jobs:
+  private-names:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: No real names in the added lines
+        env:
+          HUB_PRIVATE_NAMES: ${{ secrets.HUB_PRIVATE_NAMES }}
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then BASE=$(git rev-list --max-parents=0 HEAD | tail -1); fi
+          python3 tools/private_names_check.py "$BASE" "$HEAD"
