@@ -35,6 +35,15 @@ names had spread into comments, tests and docs; the history was rewritten to rem
 ("Hall Light", "Front Door"); a real capture lives only in the private HAI repository. The deploy script
 reads the hub address from `HUBITAT_HUB_URL`.
 
+**No real name or id from Gordon's home in any file here, BACKLOG.md included** (Gordon, 27 Dec 2026, after his device
+names reached BACKLOG.md and the whole history had to be rewritten again: "I want a hard rule that my devices never get
+into a backlog again"). No real device, rule, room, mode, hub or person name, and no real hub id (device, app or rule
+number), goes into any file in this public repository: code, comments, tests, fixtures, docs, BACKLOG.md, CHANGELOG.md,
+release notes or commit messages. Use an invented example ("Hall Light", "Front Door"). Anything about
+the real home goes to the private HAI repository. The `private-names` check enforces it on every push and pull request:
+it reads Gordon's list of real names from the Actions secret `HUB_PRIVATE_NAMES` (one name per line, never in this
+repository) and fails on any added line that contains one, printing only the file and line.
+
 ## Working together: cloud, Claude HAM and Claude HAI (Gordon, 2026-10-06)
 
 **The queue is GitHub Issues in the HAI repository**, for both projects:
