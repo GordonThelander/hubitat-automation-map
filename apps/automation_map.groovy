@@ -4046,9 +4046,7 @@ void finishScan(data = null) {
         // that are only in state.
         commitDeviceFacts(deviceFactsFromState())
         commitPublishedScan(graph, appInfo, graphCommittedAt)
-        // 2.4.72: when the last full scan finished and its map was saved, for /edges. scanHeartbeat also moves at a
-        // scan's start and on a refused publish, so it cannot say that. One key, once per scan.
-        state.lastScanCompletedAt = graphCommittedAt
+        state.lastScanCompletedAt = graphCommittedAt  // 2.4.72, for /edges; see edgesMapping
         atomicState.graphVersion = GRAPH_SCHEMA
         state.graphVersion = GRAPH_SCHEMA  // also in state: a stale write-back nulled the atomic one (2.4.32)
         // Sibling decode contract, written from the graph just committed.
@@ -13798,7 +13796,8 @@ Map edgesMapping() {
         }
     }
     Long committedAt = (state.graphCommittedAtLocal ?: 0) as Long
-    // Absent until the first full scan after 2.4.72 finishes.
+    // Stamped only when a full scan saves its map (scanHeartbeat also moves at a scan's start and on a refused
+    // publish, so it cannot say this). Absent until the first full scan after 2.4.72 finishes.
     Long beat = (state.lastScanCompletedAt ?: 0) as Long
     String lastScanCompletedAt = beat ? new Date(beat).format("yyyy-MM-dd'T'HH:mm:ssXXX", TimeZone.getTimeZone('UTC')) : null
     Map deviceFilter = null
