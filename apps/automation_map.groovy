@@ -4046,6 +4046,9 @@ void finishScan(data = null) {
         // that are only in state.
         commitDeviceFacts(deviceFactsFromState())
         commitPublishedScan(graph, appInfo, graphCommittedAt)
+        // 2.4.72: when the last full scan finished and its map was saved, for /edges. scanHeartbeat also moves at a
+        // scan's start and on a refused publish, so it cannot say that. One key, once per scan.
+        state.lastScanCompletedAt = graphCommittedAt
         atomicState.graphVersion = GRAPH_SCHEMA
         state.graphVersion = GRAPH_SCHEMA  // also in state: a stale write-back nulled the atomic one (2.4.32)
         // Sibling decode contract, written from the graph just committed.
@@ -13734,13 +13737,16 @@ void hamDecodeWriteDetailFile() {
 
 // --- HAI decode contract: end ---
 
-// GET /edges?device=<id> (2.4.72, for Jarvis): only the edges touching that device, the apps at their other
-// end, and those apps' own rule and variable edges. Without the parameter the response is unchanged apart from
+// GET /edges?device=<id> (2.4.72, for Jarvis; the hub device id or the graph's "d<id>"): only the edges touching
+// that device, the apps at their other end, rule edges touching those apps (both ends listed in apps), and the
+// variable edges of the apps directly on the device. Without the parameter the response is unchanged apart from
 // lastScanCompletedAt, which both forms now carry.
 // Hub cost: reads the saved graph only, no rescan and no device reads. One pass over the saved nodes and edges per
 // call, growing with their number; nothing is written.
 Map edgesMapping() {
     String onlyDevice = "${params?.device ?: ''}".trim()
+    // Graph device nodes are "d<hub id>"; a plain hub id is accepted too.
+    if (onlyDevice ==~ /\d+/) onlyDevice = "d${onlyDevice}".toString()
     Map graph = (graphData() ?: [:]) as Map
     List nodes = (graph.nodes ?: []) as List
     Map appsById = [:]
@@ -13792,7 +13798,8 @@ Map edgesMapping() {
         }
     }
     Long committedAt = (state.graphCommittedAtLocal ?: 0) as Long
-    Long beat = (state.scanHeartbeat ?: 0) as Long
+    // Absent until the first full scan after 2.4.72 finishes.
+    Long beat = (state.lastScanCompletedAt ?: 0) as Long
     String lastScanCompletedAt = beat ? new Date(beat).format("yyyy-MM-dd'T'HH:mm:ssXXX", TimeZone.getTimeZone('UTC')) : null
     Map deviceFilter = null
     if (onlyDevice) {
