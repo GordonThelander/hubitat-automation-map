@@ -79,7 +79,7 @@ import java.security.MessageDigest
 // otherwise show up as an app referencing every device on the hub, and the
 // release would do the same from the dev copy's point of view.
 @Field static final String APP_FAMILY = 'Automation Map'
-@Field static final String APP_VERSION = '2.4.71'
+@Field static final String APP_VERSION = '2.4.72'
 // Production-build profile (backlog item 16 / production_build_methodology.md
 // phase 2). BUILD_CHANNEL is substituted to 'production' by the generated
 // production candidate; every intentional Dev/production behaviour
@@ -4046,6 +4046,7 @@ void finishScan(data = null) {
         // that are only in state.
         commitDeviceFacts(deviceFactsFromState())
         commitPublishedScan(graph, appInfo, graphCommittedAt)
+        state.lastScanCompletedAt = graphCommittedAt  // 2.4.72, for /edges; see edgesMapping
         atomicState.graphVersion = GRAPH_SCHEMA
         state.graphVersion = GRAPH_SCHEMA  // also in state: a stale write-back nulled the atomic one (2.4.32)
         // Sibling decode contract, written from the graph just committed.
@@ -13734,7 +13735,16 @@ void hamDecodeWriteDetailFile() {
 
 // --- HAI decode contract: end ---
 
+// GET /edges?device=<id> (2.4.72, for Jarvis; the hub device id or the graph's "d<id>"): only the edges touching
+// that device, the apps at their other end, rule edges touching those apps (both ends listed in apps), and the
+// variable edges of the apps directly on the device. Without the parameter the response is unchanged apart from
+// lastScanCompletedAt, which both forms now carry.
+// Hub cost: reads the saved graph only, no rescan and no device reads. One pass over the saved nodes and edges per
+// call, growing with their number; nothing is written.
 Map edgesMapping() {
+    String onlyDevice = "${params?.device ?: ''}".trim()
+    // Graph device nodes are "d<hub id>"; a plain hub id is accepted too.
+    if (onlyDevice ==~ /\d+/) onlyDevice = "d${onlyDevice}".toString()
     Map graph = (graphData() ?: [:]) as Map
     List nodes = (graph.nodes ?: []) as List
     Map appsById = [:]
@@ -13786,9 +13796,26 @@ Map edgesMapping() {
         }
     }
     Long committedAt = (state.graphCommittedAtLocal ?: 0) as Long
-    return render(status: 200, contentType: 'application/json', data: JsonOutput.toJson([
+    // Stamped only when a full scan saves its map (scanHeartbeat also moves at a scan's start and on a refused
+    // publish, so it cannot say this). Absent until the first full scan after 2.4.72 finishes.
+    Long beat = (state.lastScanCompletedAt ?: 0) as Long
+    String lastScanCompletedAt = beat ? new Date(beat).format("yyyy-MM-dd'T'HH:mm:ssXXX", TimeZone.getTimeZone('UTC')) : null
+    Map deviceFilter = null
+    if (onlyDevice) {
+        deviceEdges = deviceEdges.findAll { Map de -> de.device == onlyDevice }
+        Set appIds = deviceEdges.collect { Map de -> de.app } as Set
+        ruleEdges = ruleEdges.findAll { Map re -> appIds.contains(re.from) || appIds.contains(re.to) }
+        variableEdges = variableEdges.findAll { Map ve -> appIds.contains(ve.app) }
+        ruleEdges.each { Map re -> appIds << re.from; appIds << re.to }
+        appsById = appsById.findAll { k, v -> appIds.contains(k) }
+        boolean known = devicesById.containsKey(onlyDevice)
+        devicesById = known ? [(onlyDevice): devicesById[onlyDevice]] : [:]
+        deviceFilter = [device: onlyDevice, deviceFound: known]
+    }
+    Map body = [
         contract: EDGES_CONTRACT,
         generatedAt: committedAt ?: null,
+        lastScanCompletedAt: lastScanCompletedAt,
         scanRunning: scanEffectivelyActive(),
         statefulMeaning: [true: 'this app leaves the device in a state it chose',
                           false: 'this app does not leave a lasting state',
@@ -13809,7 +13836,9 @@ Map edgesMapping() {
         devices: devicesById.values().toList(),
         deviceEdges: deviceEdges,
         ruleEdges: ruleEdges,
-        variableEdges: variableEdges]))
+        variableEdges: variableEdges]
+    if (deviceFilter != null) body.filter = deviceFilter
+    return render(status: 200, contentType: 'application/json', data: JsonOutput.toJson(body))
 }
 
 // Which engine an app belongs to, for a caller asking a cross-engine question.
