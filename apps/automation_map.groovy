@@ -24974,7 +24974,7 @@ function roomPlanUndoPending(body) {
 }
 
 // Redraws after a hub change that already succeeded. A redraw problem must never read as the change failing:
-// told a create failed, a person presses it again and gets a second room (Claude HAM's 2.4.20 check, where a
+// told a create failed, a person presses it again and gets a second room (HAM's 2.4.20 check, where a
 // create that landed reported "Failed: TypeError"). Without the panel's device list it reloads the panel.
 function roomPlanRedrawAfter(what) {
   const msg = document.getElementById('roomPlanMsg');
