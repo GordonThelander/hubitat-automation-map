@@ -1,3 +1,12 @@
+v2.4.72: Hubitat Automation Map (HAM) shows how your installed Hubitat apps, rules and devices connect in an interactive graph you can explore, search and export.
+
+Changes since v2.4.71:
+
+* The map's /edges endpoint, used by tools and AI assistants, takes ?device=<id> and returns only that device's links, the apps at their other end and those apps' rule and variable links, instead of the whole map.
+* /edges now says when the last full scan finished, so a reader can tell how current the map is. This appears after the first full scan following the upgrade.
+
+After upgrading: no new scan is needed.
+
 v2.4.71: Hubitat Automation Map (HAM) shows how your installed Hubitat apps, rules and devices connect in an interactive graph you can explore, search and export.
 
 Changes since v2.4.69:
