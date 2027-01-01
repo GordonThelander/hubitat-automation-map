@@ -16,11 +16,11 @@
  * the License.
  *
  * GENERATED FILE - do not edit directly. Produced by the production-profile
- * builder from the annotated Dev source at commit 0843d4a7e0c003cf5e5e9c7262f23c51cce8c905; developer
+ * builder from the annotated Dev source at commit 60c21eb9e624c86e148de319d1fbec3aeebe204b; developer
  * comments and Dev-only build markers are not present in this file.
  *
  * Canonical annotated source:
- * https://github.com/GordonThelander/hubitat-automation-map/blob/0843d4a7e0c003cf5e5e9c7262f23c51cce8c905/apps/automation_map.groovy
+ * https://github.com/GordonThelander/hubitat-automation-map/blob/60c21eb9e624c86e148de319d1fbec3aeebe204b/apps/automation_map.groovy
  */
 import groovy.transform.Field
 import groovy.json.JsonOutput
@@ -36,7 +36,7 @@ import java.security.MessageDigest
 
 
 @Field static final String APP_FAMILY = 'Automation Map'
-@Field static final String APP_VERSION = '2.4.71'
+@Field static final String APP_VERSION = '2.4.72'
 
 
 
@@ -4003,6 +4003,7 @@ void finishScan(data = null) {
         
         commitDeviceFacts(deviceFactsFromState())
         commitPublishedScan(graph, appInfo, graphCommittedAt)
+        state.lastScanCompletedAt = graphCommittedAt  
         atomicState.graphVersion = GRAPH_SCHEMA
         state.graphVersion = GRAPH_SCHEMA  
         
@@ -13691,7 +13692,16 @@ void hamDecodeWriteDetailFile() {
 
 
 
+
+
+
+
+
+
 Map edgesMapping() {
+    String onlyDevice = "${params?.device ?: ''}".trim()
+    
+    if (onlyDevice ==~ /\d+/) onlyDevice = "d${onlyDevice}".toString()
     Map graph = (graphData() ?: [:]) as Map
     List nodes = (graph.nodes ?: []) as List
     Map appsById = [:]
@@ -13743,9 +13753,26 @@ Map edgesMapping() {
         }
     }
     Long committedAt = (state.graphCommittedAtLocal ?: 0) as Long
-    return render(status: 200, contentType: 'application/json', data: JsonOutput.toJson([
+    
+    
+    Long beat = (state.lastScanCompletedAt ?: 0) as Long
+    String lastScanCompletedAt = beat ? new Date(beat).format("yyyy-MM-dd'T'HH:mm:ssXXX", TimeZone.getTimeZone('UTC')) : null
+    Map deviceFilter = null
+    if (onlyDevice) {
+        deviceEdges = deviceEdges.findAll { Map de -> de.device == onlyDevice }
+        Set appIds = deviceEdges.collect { Map de -> de.app } as Set
+        ruleEdges = ruleEdges.findAll { Map re -> appIds.contains(re.from) || appIds.contains(re.to) }
+        variableEdges = variableEdges.findAll { Map ve -> appIds.contains(ve.app) }
+        ruleEdges.each { Map re -> appIds << re.from; appIds << re.to }
+        appsById = appsById.findAll { k, v -> appIds.contains(k) }
+        boolean known = devicesById.containsKey(onlyDevice)
+        devicesById = known ? [(onlyDevice): devicesById[onlyDevice]] : [:]
+        deviceFilter = [device: onlyDevice, deviceFound: known]
+    }
+    Map body = [
         contract: EDGES_CONTRACT,
         generatedAt: committedAt ?: null,
+        lastScanCompletedAt: lastScanCompletedAt,
         scanRunning: scanEffectivelyActive(),
         statefulMeaning: [true: 'this app leaves the device in a state it chose',
                           false: 'this app does not leave a lasting state',
@@ -13766,7 +13793,9 @@ Map edgesMapping() {
         devices: devicesById.values().toList(),
         deviceEdges: deviceEdges,
         ruleEdges: ruleEdges,
-        variableEdges: variableEdges]))
+        variableEdges: variableEdges]
+    if (deviceFilter != null) body.filter = deviceFilter
+    return render(status: 200, contentType: 'application/json', data: JsonOutput.toJson(body))
 }
 
 
