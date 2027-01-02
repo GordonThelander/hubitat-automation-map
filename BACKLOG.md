@@ -16,139 +16,6 @@ history, not in this delivery list.
 
 ## Now
 
-### 54. Rule Machine stores a convenience field beside the fact, and the field drifts
-
-Five defects on this hub share one cause: this app read a value Rule Machine keeps **about** the
-data instead of the data. Recorded as its own entry because the pattern predicts where the next one
-will be, which the individual entries do not.
-
-| Field read | What it actually is | How it failed |
-|---|---|---|
-| `capabstrue` / `capabsfalse` | a rendering cached when the condition was saved | names a mode renamed since; entry 52 |
-| `indent` | a per-action depth hint | a marker sits at its body's depth, so every ENDIF is one level deeper than the IF it closes |
-| `pvTF` | "set private boolean" flag | inverted: `'true'` stores False |
-| `hasPredicate` | "this rule has a Required Expression" | not set on one rule that has one; entry 53b |
-| `actions[n].delay` | a rendered delay string | Rule Machine stores `(cancelable)` twice; its own page regenerates and shows one; entry 53c |
-
-In every case the underlying storage was correct: `modes<n>`, the action method with a stack,
-`privateT`, `eval['0']`, the duration fields. Rule Machine's own rule page is reliable because it
-**regenerates** from that storage on view; the stored summaries are written once and drift.
-
-**Fixed while auditing for a fifth.** Broken-rule detection matched `*BROKEN*` inside the app label,
-under a comment asserting that no structured flag existed. `appState.broken` is a real boolean in the
-payload the scan already fetches. On this hub both agree today, one rule of 71, so it was latent
-rather than wrong; it fails the moment a rule is named after the marker or Hubitat changes it.
-
-**Checked and cleared, so they are not re-investigated.** Paren grouping in Required Expressions
-(`parens` in `/app/ruleBuilderJson/<appId>`) is zero on all 71 rules, so the flat token list the
-decode contract publishes is adequate here and no tree is needed. `isPredicate` in that same endpoint
-is a different field from `hasPredicate` and agrees with neither it nor the data.
-
-**A trap in the obvious remedy.** That endpoint also exposes `inUseConds` and `unusedConds`, which
-read as the authoritative answer to which conditions are live - something this app derives itself.
-They **overlap** on 22 of 23 rules that have both, identically on several, so `unusedConds` cannot
-mean "conditions not in use". Adopting it would have been a fresh instance of this very entry.
-
-### 53. Three defects from the full rule-page audit, all still open
-
-Every one of the 71 Rule Machine rules on this hub was compared against its own Rule Machine page,
-which regenerates its text on view and is therefore the authority. Triggers, required expressions
-including AND/OR/NOT, branch structure and nesting, action order and branch conditions all matched.
-Three things did not.
-
-**53a. Phantom triggers, two rules.** The trigger walk emits a step for every `tCapab<n>` setting.
-Two of those are leftovers that Rule Machine does not treat as triggers:
-
-| Rule | Setting | Rule Machine shows | The map shows |
-|---|---|---|---|
-| Visitor mode adjustment (6069) | `tCapab13 = 'Switch'` | 1 trigger | 2, the second labelled "Switch" |
-| Away Status Adjustment (6070) | `tCapab13 = 'Switch'` | 1 trigger | 2, the second labelled "Pantry Motion Sensor, Study Sensor, Foyer Motion Sensor, Den Motion Sensor any motion is active" |
-
-6070 is the worse of the two and the reason the first search for these under-reported. That label is
-real text, but it belongs to **condition** 13, which the Wait for Expression in the actions uses.
-Triggers and conditions share one numbering space, so a leftover trigger setting can collect a
-condition's rendering and read as a perfectly plausible trigger that does not exist. A search for
-`tCapab` settings with no rendering finds 6069 and misses 6070 entirely.
-
-**The authoritative source is `state.trigDevs`**, which maps `"<deviceId>:<Capability>"` to the
-trigger numbers that actually use it: `{"6071:Presence": ["9"]}` on 6070 and `{"6072:Switch":
-["40"]}` on 6069. In both cases the phantom number is absent from it. A fix must not simply require
-devices, because the 2026-10-03 trigger fix exists precisely so that device-less triggers - Certain
-Time, Periodic Schedule, Variable, Location Event, Custom Attribute - are emitted at all. Those
-sources (`timeTriggers`, `trigCustoms` and others) need checking before `trigDevs` is used as a
-filter, and that has not been done.
-
-**53b. FIXED. One rule lost its Required Expression entirely.** `buildRuleFlow` gates the required step on
-`st.hasPredicate == true`. Deck Night (6073) stores `hasPredicate` unset while `eval['0']` holds
-`["13","AND","11"]`, and its page renders "Time between 00:01 and Sunrise-15 minutes AND Private
-Boolean is true". The map shows no required step at all, so the rule reads as ungated. One rule of 71
-was affected.
-
-Fixed by `rulePredicateIsLive()`, which all three gates now route through. It checks the flag first,
-because the old guard's concern was real: a rule whose toggle was switched off must not read a stale
-leftover group '0'. Measured across all 71 rules, that leftover does not occur - all 40 rules with no
-flag also have an empty group '0', so removing the predicate clears the expression with it.
-
-Why this rule and no other: its condition numbers are stored as strings, `["13","AND","11"]`, where
-every other rule on the hub stores integers, `[3,"AND",16]`. A different Rule Machine version or edit
-path wrote that expression, and the same path left the flag unset. Verified on Dev rev 84: the rule
-now publishes "Time between 00:01 and Sunrise-15 minutes AND Private Boolean is true", matching its
-page.
-
-**53c. `(cancelable)` is printed twice** on 9 Delay steps, for example `Delay 0:00:20 (cancelable)
-(cancelable)` on Away Alert Storage Check.
-
-**The duplication is Rule Machine's own stored string**, not this app's rendering: `actions['2'].delay`
-on that rule is literally `'0:00:20 (cancelable) (cancelable)'`. Rule Machine's page regenerates the
-text and shows it once; the map reads the stored copy and shows what was stored. So this is the same
-root cause as the rest of this list, not a formatting slip, and the fix is to build the delay text
-from the duration fields rather than to strip a duplicate out of a string.
-
-**Not defects, recorded so they are not re-investigated.** A rule with no actions is deliberately
-given no flow and marked inert, which is why Time (6074), _Variable Test (6075) and _HAI Decoder
-Stress 04 (6076) draw nothing. A hub-disabled rule renders nothing on its own Rule Machine page
-while the map still decodes it from stored state and marks it disabled, which is more than the page
-gives, not less.
-
-### 52. Flow labels show the old DEVICE name after a rename (modes fixed)
-
-Rule Machine stores a rendered sentence per condition in `capabstrue` and `capabsfalse`, and
-`buildRuleFlow` uses it directly as the step label. That string is written when the condition is
-saved and is never rewritten afterwards. The rule page regenerates its text on view, so Rule
-Machine's own page is right while its stored copy drifts.
-
-Measured on this hub, 2026-10-05. Mode id 6 was renamed from Visitor to Guest. The live mode list
-and the resolved `modes` operand in the decode detail both say Guest. Rule 6068 still stores:
-
-```
-capabsfalse['5'] = 'Mode in [Home, Visitor]'
-```
-
-so the map labels that step `Mode in Home, Visitor`, a mode that no longer exists. Two rules carry
-this pair today.
-
-**It is not limited to modes.** Any renamed device has the same problem, because the whole label is
-one frozen sentence with the name embedded in it. A rename is the common case: the name on the map
-is the name the condition had when it was last edited, which may be years old.
-
-**The mode half is fixed.** `buildRuleFlow` now rebuilds the mode clause from `modes<n>` against the
-live mode list, keeping Rule Machine's own wording, both forms read off this hub rather than
-invented: `Mode is Away` for one mode and `Mode in [Home, Guest]` for several. A mode that no longer
-resolves keeps the stored text, because then that text is the only record of what it was called.
-Mode triggers are keyed the same way and are corrected too.
-
-**The device half is not fixed and cannot be fixed the same way.** The device name is embedded in
-the middle of the same sentence and nothing records what it used to be called, so there is no way to
-locate the stale name in order to replace it. Rebuilding those labels means generating the whole
-sentence from the resolved operands for every condition family, which is a change to the flow
-builder that every rule renders through. That wants its own pass. Until then a renamed device still
-shows its old name in the map, while the mode beside it is correct.
-
-**Do not treat the stored rendering as ground truth anywhere.** It was briefly proposed as an
-oracle for checking decoded conditions against Rule Machine, which would have been checking live
-data against a stale cache. Agreement means something; disagreement only means one of the two is
-out of date.
-
 ### 51. DEFERRED to Wednesday 2026-10-08. A scan collects zero apps after a version upgrade
 
 Parked on Gordon's instruction, 2026-10-05. Not abandoned and not fixed: the guard holds, so the
@@ -311,6 +178,145 @@ This works whichever hypothesis is true.
 
 ## Next
 
+### 52. Flow labels show the old DEVICE name after a rename (modes fixed)
+
+Moved to Next 2027-01-02: no live case on the Dev hub (read-only check; details on the HAI board).
+
+Rule Machine stores a rendered sentence per condition in `capabstrue` and `capabsfalse`, and
+`buildRuleFlow` uses it directly as the step label. That string is written when the condition is
+saved and is never rewritten afterwards. The rule page regenerates its text on view, so Rule
+Machine's own page is right while its stored copy drifts.
+
+Measured on this hub, 2026-10-05. Mode id 6 was renamed from Visitor to Guest. The live mode list
+and the resolved `modes` operand in the decode detail both say Guest. Rule 6068 still stores:
+
+```
+capabsfalse['5'] = 'Mode in [Home, Visitor]'
+```
+
+so the map labels that step `Mode in Home, Visitor`, a mode that no longer exists. Two rules carry
+this pair today.
+
+**It is not limited to modes.** Any renamed device has the same problem, because the whole label is
+one frozen sentence with the name embedded in it. A rename is the common case: the name on the map
+is the name the condition had when it was last edited, which may be years old.
+
+**The mode half is fixed.** `buildRuleFlow` now rebuilds the mode clause from `modes<n>` against the
+live mode list, keeping Rule Machine's own wording, both forms read off this hub rather than
+invented: `Mode is Away` for one mode and `Mode in [Home, Guest]` for several. A mode that no longer
+resolves keeps the stored text, because then that text is the only record of what it was called.
+Mode triggers are keyed the same way and are corrected too.
+
+**The device half is not fixed and cannot be fixed the same way.** The device name is embedded in
+the middle of the same sentence and nothing records what it used to be called, so there is no way to
+locate the stale name in order to replace it. Rebuilding those labels means generating the whole
+sentence from the resolved operands for every condition family, which is a change to the flow
+builder that every rule renders through. That wants its own pass. Until then a renamed device still
+shows its old name in the map, while the mode beside it is correct.
+
+**Do not treat the stored rendering as ground truth anywhere.** It was briefly proposed as an
+oracle for checking decoded conditions against Rule Machine, which would have been checking live
+data against a stale cache. Agreement means something; disagreement only means one of the two is
+out of date.
+
+### 53. Three defects from the full rule-page audit, all still open
+
+Moved to Next 2027-01-02: no live case on the Dev hub (read-only check; details on the HAI board).
+
+Every one of the 71 Rule Machine rules on this hub was compared against its own Rule Machine page,
+which regenerates its text on view and is therefore the authority. Triggers, required expressions
+including AND/OR/NOT, branch structure and nesting, action order and branch conditions all matched.
+Three things did not.
+
+**53a. Phantom triggers, two rules.** The trigger walk emits a step for every `tCapab<n>` setting.
+Two of those are leftovers that Rule Machine does not treat as triggers:
+
+| Rule | Setting | Rule Machine shows | The map shows |
+|---|---|---|---|
+| Visitor mode adjustment (6069) | `tCapab13 = 'Switch'` | 1 trigger | 2, the second labelled "Switch" |
+| Away Status Adjustment (6070) | `tCapab13 = 'Switch'` | 1 trigger | 2, the second labelled "Pantry Motion Sensor, Study Sensor, Foyer Motion Sensor, Den Motion Sensor any motion is active" |
+
+6070 is the worse of the two and the reason the first search for these under-reported. That label is
+real text, but it belongs to **condition** 13, which the Wait for Expression in the actions uses.
+Triggers and conditions share one numbering space, so a leftover trigger setting can collect a
+condition's rendering and read as a perfectly plausible trigger that does not exist. A search for
+`tCapab` settings with no rendering finds 6069 and misses 6070 entirely.
+
+**The authoritative source is `state.trigDevs`**, which maps `"<deviceId>:<Capability>"` to the
+trigger numbers that actually use it: `{"6071:Presence": ["9"]}` on 6070 and `{"6072:Switch":
+["40"]}` on 6069. In both cases the phantom number is absent from it. A fix must not simply require
+devices, because the 2026-10-03 trigger fix exists precisely so that device-less triggers - Certain
+Time, Periodic Schedule, Variable, Location Event, Custom Attribute - are emitted at all. Those
+sources (`timeTriggers`, `trigCustoms` and others) need checking before `trigDevs` is used as a
+filter, and that has not been done.
+
+**53b. FIXED. One rule lost its Required Expression entirely.** `buildRuleFlow` gates the required step on
+`st.hasPredicate == true`. Deck Night (6073) stores `hasPredicate` unset while `eval['0']` holds
+`["13","AND","11"]`, and its page renders "Time between 00:01 and Sunrise-15 minutes AND Private
+Boolean is true". The map shows no required step at all, so the rule reads as ungated. One rule of 71
+was affected.
+
+Fixed by `rulePredicateIsLive()`, which all three gates now route through. It checks the flag first,
+because the old guard's concern was real: a rule whose toggle was switched off must not read a stale
+leftover group '0'. Measured across all 71 rules, that leftover does not occur - all 40 rules with no
+flag also have an empty group '0', so removing the predicate clears the expression with it.
+
+Why this rule and no other: its condition numbers are stored as strings, `["13","AND","11"]`, where
+every other rule on the hub stores integers, `[3,"AND",16]`. A different Rule Machine version or edit
+path wrote that expression, and the same path left the flag unset. Verified on Dev rev 84: the rule
+now publishes "Time between 00:01 and Sunrise-15 minutes AND Private Boolean is true", matching its
+page.
+
+**53c. `(cancelable)` is printed twice** on 9 Delay steps, for example `Delay 0:00:20 (cancelable)
+(cancelable)` on Away Alert Storage Check.
+
+**The duplication is Rule Machine's own stored string**, not this app's rendering: `actions['2'].delay`
+on that rule is literally `'0:00:20 (cancelable) (cancelable)'`. Rule Machine's page regenerates the
+text and shows it once; the map reads the stored copy and shows what was stored. So this is the same
+root cause as the rest of this list, not a formatting slip, and the fix is to build the delay text
+from the duration fields rather than to strip a duplicate out of a string.
+
+**Not defects, recorded so they are not re-investigated.** A rule with no actions is deliberately
+given no flow and marked inert, which is why Time (6074), _Variable Test (6075) and _HAI Decoder
+Stress 04 (6076) draw nothing. A hub-disabled rule renders nothing on its own Rule Machine page
+while the map still decodes it from stored state and marks it disabled, which is more than the page
+gives, not less.
+
+### 54. Rule Machine stores a convenience field beside the fact, and the field drifts
+
+Moved to Next 2027-01-02: no live case on the Dev hub (read-only check; details on the HAI board).
+
+Five defects on this hub share one cause: this app read a value Rule Machine keeps **about** the
+data instead of the data. Recorded as its own entry because the pattern predicts where the next one
+will be, which the individual entries do not.
+
+| Field read | What it actually is | How it failed |
+|---|---|---|
+| `capabstrue` / `capabsfalse` | a rendering cached when the condition was saved | names a mode renamed since; entry 52 |
+| `indent` | a per-action depth hint | a marker sits at its body's depth, so every ENDIF is one level deeper than the IF it closes |
+| `pvTF` | "set private boolean" flag | inverted: `'true'` stores False |
+| `hasPredicate` | "this rule has a Required Expression" | not set on one rule that has one; entry 53b |
+| `actions[n].delay` | a rendered delay string | Rule Machine stores `(cancelable)` twice; its own page regenerates and shows one; entry 53c |
+
+In every case the underlying storage was correct: `modes<n>`, the action method with a stack,
+`privateT`, `eval['0']`, the duration fields. Rule Machine's own rule page is reliable because it
+**regenerates** from that storage on view; the stored summaries are written once and drift.
+
+**Fixed while auditing for a fifth.** Broken-rule detection matched `*BROKEN*` inside the app label,
+under a comment asserting that no structured flag existed. `appState.broken` is a real boolean in the
+payload the scan already fetches. On this hub both agree today, one rule of 71, so it was latent
+rather than wrong; it fails the moment a rule is named after the marker or Hubitat changes it.
+
+**Checked and cleared, so they are not re-investigated.** Paren grouping in Required Expressions
+(`parens` in `/app/ruleBuilderJson/<appId>`) is zero on all 71 rules, so the flat token list the
+decode contract publishes is adequate here and no tree is needed. `isPredicate` in that same endpoint
+is a different field from `hasPredicate` and agrees with neither it nor the data.
+
+**A trap in the obvious remedy.** That endpoint also exposes `inUseConds` and `unusedConds`, which
+read as the authoritative answer to which conditions are live - something this app derives itself.
+They **overlap** on 22 of 23 rules that have both, identically on several, so `unusedConds` cannot
+mean "conditions not in use". Adopting it would have been a fresh instance of this very entry.
+
 ### 55. Condition device references as `{id, name}`, at the next detail contract version
 
 Conditions publish devices as two parallel lists - `devices` (names) and `deviceIds` (ids) - where
@@ -351,46 +357,6 @@ on a condition that never becomes true.
 **Next action:** publish `durChoice` on the `getWaitRule` record and rename the seconds to something
 that says it belongs to the wait rather than asserting which kind it is. Needs a decoder change, a
 deploy and a scan, so it waits for hub time rather than going into a test-only branch.
-
-### 58. `/hub2/variables` gives the hub's own record of which apps use a variable
-
-thebearmay posted on 2026-10-06 that Hubitat Beta 2.5.2.133 surfaces `/hub2/variables`. Probed on the
-Dev hub the same day: HTTP 404 on 2.5.1.147, so nothing can be done until the firmware ships. Per
-variable it answers `name`, `type`, `value`, `linked`, `meshEnabled`, `sourceName`, `sourceIp`, the
-four connector fields, `connectorOptions`, `connectorUsedBy`, and `usedBy` as a list of `{id, label}`
-app references.
-
-`usedBy` is the interesting one. Six of the seven `hubVariables` findings are deliberately hedged
-because this scan can only report what it decoded: `noDecodedUsage` says "may simply be unused, or
-used by an app this scan cannot decode", and the same caveat runs through
-`readersWithoutDecodedWriter`, `writersWithoutDecodedReader` and `unreferencedLocalVariables`. The
-hub's own list is a second, independent source for exactly the claim those hedges are protecting.
-
-The prize is not a better answer, it is a measurement. Where the hub lists an app under `usedBy` and
-this scan decoded neither a read nor a write, that difference is the decoder's blind spot, named app by
-app, for the first time. That is worth more than quietly folding the hub's answer into the findings,
-and it should be reported as coverage rather than used to suppress a hedge.
-
-`connectorId`, `connectorLabel`, `connectorType` and `connectorUsedBy` bear on a limitation this app
-documents and accepts today: a reported Connector deviceId is always trusted and resolved, which is why
-there is no `unresolvedConnectors` field. With the hub's own connector record alongside it, a stale or
-orphaned Connector id becomes detectable rather than something the trade-off hides.
-
-`linked`, `meshEnabled`, `sourceName` and `sourceIp` are hub mesh provenance, which this app does not
-model at all. Worth knowing before deciding whether it should.
-
-**The caution, and it is the same shape as entry 54.** `usedBy` is a registration list, not proof of
-use. It records apps that registered an interest through the hub's own mechanism, so an app that
-references a variable without registering would be absent from it, and webCoRE is the obvious candidate
-given the decode issues already tracked. So it is a source to cross-check against, never a replacement
-for decoding, and a variable absent from `usedBy` is not thereby unused.
-
-**Gating.** This app has no firmware or platform version check anywhere, and should not gain one for
-this. `httpFetch` already answers `ok: false` on a 404, so the read feature-detects by response and
-degrades to today's behaviour on any hub that does not have it.
-
-**Next action:** nothing until the firmware is out of beta and on a hub to read. Then one read added to
-the scan, reported as a coverage comparison against the decoded set rather than merged into it.
 
 ### 56. A published rule link points at a rule that no longer exists
 
@@ -1407,6 +1373,48 @@ the case for touching a known-delicate scan lifecycle is efficiency and log hone
 Both lines now log at info in this case, so a normal scan shows no WARN.
 
 ## Hold / closed
+
+### 58. DONE 2027-01-02. `/hub2/variables` gives the hub's own record of which apps use a variable
+
+Shipped as HAI #60 (graph schema 26, reconcileHubVariableUsers). Checked read-only on the Dev hub on 2027-01-02: the decoded and hub-listed app-variable pairs agree, with no uncovered gap (details on the HAI board). Maker API's variable use is still known only from the hub's list, not decoded.
+
+thebearmay posted on 2026-10-06 that Hubitat Beta 2.5.2.133 surfaces `/hub2/variables`. Probed on the
+Dev hub the same day: HTTP 404 on 2.5.1.147, so nothing can be done until the firmware ships. Per
+variable it answers `name`, `type`, `value`, `linked`, `meshEnabled`, `sourceName`, `sourceIp`, the
+four connector fields, `connectorOptions`, `connectorUsedBy`, and `usedBy` as a list of `{id, label}`
+app references.
+
+`usedBy` is the interesting one. Six of the seven `hubVariables` findings are deliberately hedged
+because this scan can only report what it decoded: `noDecodedUsage` says "may simply be unused, or
+used by an app this scan cannot decode", and the same caveat runs through
+`readersWithoutDecodedWriter`, `writersWithoutDecodedReader` and `unreferencedLocalVariables`. The
+hub's own list is a second, independent source for exactly the claim those hedges are protecting.
+
+The prize is not a better answer, it is a measurement. Where the hub lists an app under `usedBy` and
+this scan decoded neither a read nor a write, that difference is the decoder's blind spot, named app by
+app, for the first time. That is worth more than quietly folding the hub's answer into the findings,
+and it should be reported as coverage rather than used to suppress a hedge.
+
+`connectorId`, `connectorLabel`, `connectorType` and `connectorUsedBy` bear on a limitation this app
+documents and accepts today: a reported Connector deviceId is always trusted and resolved, which is why
+there is no `unresolvedConnectors` field. With the hub's own connector record alongside it, a stale or
+orphaned Connector id becomes detectable rather than something the trade-off hides.
+
+`linked`, `meshEnabled`, `sourceName` and `sourceIp` are hub mesh provenance, which this app does not
+model at all. Worth knowing before deciding whether it should.
+
+**The caution, and it is the same shape as entry 54.** `usedBy` is a registration list, not proof of
+use. It records apps that registered an interest through the hub's own mechanism, so an app that
+references a variable without registering would be absent from it, and webCoRE is the obvious candidate
+given the decode issues already tracked. So it is a source to cross-check against, never a replacement
+for decoding, and a variable absent from `usedBy` is not thereby unused.
+
+**Gating.** This app has no firmware or platform version check anywhere, and should not gain one for
+this. `httpFetch` already answers `ok: false` on a 404, so the read feature-detects by response and
+degrades to today's behaviour on any hub that does not have it.
+
+**Next action:** nothing until the firmware is out of beta and on a hub to read. Then one read added to
+the scan, reported as a coverage comparison against the decoded set rather than merged into it.
 
 - **A dead constraint on a device that also has a live relationship (item 31).** Closed on dev
   for 2.3.3. A constraint edge whose condition nothing evaluates now draws dotted and thin in
